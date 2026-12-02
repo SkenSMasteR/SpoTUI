@@ -1140,6 +1140,18 @@
         } catch (e) {}
     }
 
+    const HJKL_TO_ARROW = { h: "ArrowLeft", j: "ArrowDown", k: "ArrowUp", l: "ArrowRight" };
+
+    function handleHjklKeydown(e) {
+        if (!isAnyPanelOpen()) return;
+        if (e.ctrlKey || e.altKey || e.metaKey) return;
+        const arrow = HJKL_TO_ARROW[e.key];
+        if (!arrow) return;
+        const el = document.activeElement;
+        if (el && (el.tagName === "TEXTAREA" || el.tagName === "SELECT" || (el.tagName === "INPUT" && el.type !== "button"))) return;
+        Object.defineProperty(e, "key", { value: arrow, configurable: true });
+    }
+
     // Retrieve stored keyboard shortcuts
     function getKeybinds() {
         try {
@@ -2604,14 +2616,16 @@
     function applyThemeByName(themeName, opts = {}) {
         const skipNonTui = Boolean(opts.skipNonTui);
         const apply = async (themes) => {
-            resetAllSettings();
             const theme = (themes || []).find((t) => t.name === themeName);
-            if (theme && theme.commands) {
-                const pending = [];
-                theme.commands.forEach((cmd, idx) => {
+            if (!theme) return null;
+            resetAllSettings();
+            if (Array.isArray(theme.commands)) {
+                const commands = theme.commands.filter((cmd) => {
                     const text = String(cmd || "").trim();
-                    if (skipNonTui && !text.startsWith("tui")) return;
-                    if (isRestrictedThemeCommand(text)) return;
+                    return text && (!skipNonTui || text.startsWith("tui")) && !isRestrictedThemeCommand(text);
+                });
+                const pending = [];
+                commands.forEach((cmd, idx) => {
                     pending.push(
                         new Promise((res, rej) => {
                             setTimeout(() => {
@@ -2622,7 +2636,7 @@
                 });
                 await Promise.all(pending);
             }
-            return theme || null;
+            return theme;
         };
         if (opts.channel) {
             return loadThemeChannel(opts.channel).then((themes) => apply(themes));
@@ -2726,12 +2740,30 @@
         if (!targetState && wasOpen) emitPaneClose(PANE_TARGETS[openVarName] || "");
     }
 
+    function handleHelpKeydown(e) {
+        if (!app.helpPanelOpen) return;
+        if (e.ctrlKey || e.altKey || e.metaKey) return;
+        const scroller = document.querySelector("#spotui-help-panel .spotui-help-fieldset");
+        if (!scroller) return;
+        const step = Math.max(40, scroller.clientHeight * 0.5);
+        if (e.key === "ArrowDown") scroller.scrollBy({ top: step });
+        else if (e.key === "ArrowUp") scroller.scrollBy({ top: -step });
+        else if (e.key === "PageDown") scroller.scrollBy({ top: scroller.clientHeight });
+        else if (e.key === "PageUp") scroller.scrollBy({ top: -scroller.clientHeight });
+        else if (e.key === "Home") scroller.scrollTo({ top: 0 });
+        else if (e.key === "End") scroller.scrollTo({ top: scroller.scrollHeight });
+        else return;
+        e.preventDefault();
+    }
+
     // Open or toggle help panel
     function openHelpPanel() {
         if (app.helpPanelOpen) { setPanelState("spotui-help-panel", "spotui-help-panel", "helpPanelOpen", false); return; }
         closeActivePanel();
 
         setPanelState("spotui-help-panel", "spotui-help-panel", "helpPanelOpen", true);
+        document.removeEventListener("keydown", handleHelpKeydown, true);
+        document.addEventListener("keydown", handleHelpKeydown, true);
         const panel = document.getElementById("spotui-help-panel");
         if (panel) {
             const content = panel.querySelector('.spotui-help-content');
@@ -2853,7 +2885,83 @@
     }
 
     function closeThemePanel() {
+        document.removeEventListener("keydown", handleThemeKeydown, true);
+        clearThemeSelection();
         setPanelState("spotui-theme-panel", "spotui-theme-panel", "themePanelOpen", false);
+    }
+
+    const THEME_ACTIVE_CLASS = "spotui-theme-active";
+    let themeSel = -1;
+
+    function visibleThemeCards(grid) {
+        return [...grid.querySelectorAll(".theme-card")].filter((c) => c.style.display !== "none");
+    }
+
+    function themeColumnCount(cards) {
+        if (!cards.length) return 1;
+        const top = cards[0].offsetTop;
+        return cards.filter((c) => c.offsetTop === top).length || 1;
+    }
+
+    function clearThemeSelection() {
+        themeSel = -1;
+        document.querySelectorAll("." + THEME_ACTIVE_CLASS).forEach((c) => c.classList.remove(THEME_ACTIVE_CLASS));
+    }
+
+    function selectThemeCard(grid, idx) {
+        const cards = visibleThemeCards(grid);
+        document.querySelectorAll("." + THEME_ACTIVE_CLASS).forEach((c) => c.classList.remove(THEME_ACTIVE_CLASS));
+        if (!cards.length) {
+            themeSel = -1;
+            return;
+        }
+        themeSel = Math.max(0, Math.min(cards.length - 1, idx));
+        const card = cards[themeSel];
+        card.classList.add(THEME_ACTIVE_CLASS);
+        card.scrollIntoView({ block: "nearest" });
+    }
+
+    function handleThemeKeydown(e) {
+        if (!app.themePanelOpen) return;
+        if (e.ctrlKey || e.altKey || e.metaKey) return;
+        const panel = document.getElementById("spotui-theme-panel");
+        const grid = panel && panel.querySelector(".theme-grid");
+        if (!grid) return;
+        const focused = document.activeElement;
+        const searchInput = panel.querySelector("#spotui-theme-search");
+        if (focused === searchInput) {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                searchInput.blur();
+                selectThemeCard(grid, themeSel);
+            }
+            return;
+        }
+        if (focused?.matches("button, input, select, textarea") || focused?.isContentEditable) return;
+        if (e.key === "Enter") {
+            if (themeSel < 0) return;
+            const card = visibleThemeCards(grid)[themeSel];
+            const btn = card && card.querySelector("button");
+            if (!btn) return;
+            e.preventDefault();
+            e.stopPropagation();
+            btn.click();
+            return;
+        }
+        let delta = 0;
+        if (e.key === "ArrowRight") delta = 1;
+        else if (e.key === "ArrowLeft") delta = -1;
+        else if (e.key === "ArrowDown") delta = themeColumnCount(visibleThemeCards(grid));
+        else if (e.key === "ArrowUp") delta = -themeColumnCount(visibleThemeCards(grid));
+        else return;
+        e.preventDefault();
+        e.stopPropagation();
+        const cards = visibleThemeCards(grid);
+        if (!cards.length) return;
+        const next = themeSel < 0
+            ? (delta > 0 ? 0 : cards.length + delta)
+            : themeSel + delta;
+        selectThemeCard(grid, next);
     }
 
     // Open theme browser panel
@@ -2862,6 +2970,9 @@
         closeActivePanel();
 
         setPanelState("spotui-theme-panel", "spotui-theme-panel", "themePanelOpen", true);
+        themeSel = -1;
+        document.removeEventListener("keydown", handleThemeKeydown, true);
+        document.addEventListener("keydown", handleThemeKeydown, true);
         const panel = document.getElementById("spotui-theme-panel");
         if (!panel) return;
 
@@ -2888,6 +2999,7 @@
         const refreshBtn = panel.querySelector("#spotui-theme-refresh");
 
         const applyFilter = () => {
+            clearThemeSelection();
             const term = searchInput.value.toLowerCase();
             grid.querySelectorAll(".theme-card").forEach((card) => {
                 const title = card.querySelector("h3")?.textContent.toLowerCase();
@@ -2907,6 +3019,7 @@
         });
 
         const load = (channel, force = false) => {
+            clearThemeSelection();
             grid.innerHTML = `<div class="spotui-theme-loading"><div class="spotui-lyrics-loader active"></div></div>`;
             loadThemeChannel(channel, force).then(
                 (themes) => {
@@ -3468,8 +3581,9 @@
                     const base64Name = args[tIndex+2];
                     const channel = argsLower.includes("-live") ? "live" : "stable";
                     try {
-                        const themeName = atob(base64Name);
-                        applyThemeByName(themeName, { channel });
+                        const bytes = Uint8Array.from(atob(base64Name), (byte) => byte.charCodeAt(0));
+                        const themeName = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+                        await applyThemeByName(themeName, { channel });
                     } catch (e) {}
                 }
                 return;
@@ -6274,6 +6388,11 @@ body.spotui-theme-panel #spotui-theme-panel {
     box-shadow: 0 8px 15px rgba(0,0,0,0.2);
 }
 
+.theme-card.spotui-theme-active {
+    border-color: var(--spotui-accent, #ff8c42);
+    box-shadow: 0 0 0 2px var(--spotui-accent, #ff8c42);
+}
+
 .theme-card img {
     width: 100%;
     height: auto;
@@ -7247,6 +7366,7 @@ body.spotui-standby .Root__now-playing-bar {
     // Inject styles, set up event listeners, and restore saved state
     initClassMap();
     injectStyle();
+    document.addEventListener("keydown", handleHjklKeydown, true);
     document.addEventListener("keydown", handleKeybindKeydown, true);
     setTimeout(createControlButtons, 500);
     setTimeout(initLyricsBridge, 1000);

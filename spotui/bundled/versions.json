@@ -82,5 +82,17 @@
       "metadata.json": "cb653216715f0a573fed65e16cd3c77b085e360b3b7f014304b09f66b33477a4",
       "color.ini": "f5dc6bed6b0ed362f59afa87511b5b4cda0a4bc2a486121608c730947dcda98f"
     }
+  },
+  {
+    "version": "2.8.0",
+    "built_at": "2026-12-02T22:29:39Z",
+    "triggered_by": "SkenSMasteR",
+    "commit": "c2e3819bf10964d666544c8c5d6855d386f82a6a",
+    "sha256": {
+      "theme.js": "6be73209972d72a014fea1f20c8eb671214e3ca01e0a33034853df6145892aa5",
+      "user.css": "ef3fb1a5f9de4add3ce3b3ccb87e3816ee1b532759e959081f35cc1ffc4f64ba",
+      "metadata.json": "d5411c315252a9636a8f45fb6ad2a3066f1820ead3ff8a79bd63fd77e10fd999",
+      "color.ini": "f5dc6bed6b0ed362f59afa87511b5b4cda0a4bc2a486121608c730947dcda98f"
+    }
   }
 ]
