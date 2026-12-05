@@ -1,4 +1,5 @@
-﻿{
+{
   "name": "Now Playing",
-  "description": "Press Alt+Shift+N to show the current track and artist."
+  "version": "2.0.0",
+  "description": "Adds /now-playing with track, artist, album, playback progress and an entry in /help."
 }
