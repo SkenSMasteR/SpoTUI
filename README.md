@@ -272,6 +272,27 @@ SkenS - https://github.com/SkenSMasteR
   > Note: If you are using Spicetify v3, follow the guide in the "spotui@&lt;version&gt;" release.
 </details>
 
+## Plugin API
+
+Installed plugins run as JavaScript on Spotify startup. Use `window.SpoTUI` from a plugin's `main.js`. For example, this adds a command with Tab completion:
+
+```js
+SpoTUI.registerCommand("my-track", ({ echo }) => {
+    echo(Spicetify.Player.data?.item?.name || "No track selected");
+});
+```
+
+| Method | Behavior |
+| --- | --- |
+| `registerCommand(name, handler, description = "")` | Adds a command with Tab completion and a /help entry, and returns an unregister function. The handler receives `{ command, args, echo }` and may be async. Built-in commands take priority. |
+| `on(event, handler)` | Subscribes to an event and returns an unsubscribe function. The handler receives the event detail directly. |
+| `echo(text)` | Displays a toast notification. |
+| `runCommand(text)` | Runs a terminal command, returns a promise. |
+| `getAccentColor()` | Returns the active SpoTUI accent color. |
+| `closePane()` | Closes the active SpoTUI pane. |
+
+Events include `command` (a command passed through to plugins) and `paneclose` (pane name from SpoTUI's close actions). Plugins can also listen directly on `document` using the `spotui:` prefix, such as `spotui:command`.
+
 ## License
 
 Copyright (C) 2026 SkenS (SkenSMasteR). SpoTUI is licensed under the GNU General Public License v2 (GPL-2.0). See the [LICENSE](license) file.

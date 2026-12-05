@@ -1,3 +1,4 @@
+import { pluginCommandHelp } from "./spotui-api.js";
 import { emitPaneClose } from "./actions.js";
 import { resetAllSettings } from "./appearance.js";
 import { execute } from "./commands.js";
@@ -15,6 +16,7 @@ import { createAddThemeCard, createThemeCard, loadThemeChannel } from "./themes.
 const PANE_TARGETS = {
     helpPanelOpen: "help",
     aboutPanelOpen: "about",
+    pluginsPanelOpen: "plugins",
     themePanelOpen: "theme",
 };
 
@@ -33,6 +35,7 @@ export function handleGlobalEsc(e) {
 export function closeActivePanel() {
     if (app.helpPanelOpen) setPanelState("spotui-help-panel", "spotui-help-panel", "helpPanelOpen", false);
     if (app.aboutPanelOpen) setPanelState("spotui-about-panel", "spotui-about-panel", "aboutPanelOpen", false);
+    if (app.pluginsPanelOpen) setPanelState("spotui-plugins-panel", "spotui-plugins-panel", "pluginsPanelOpen", false);
     if (app.lyricsPanelOpen) closeLyricsPanel();
     if (app.playlistPanelOpen) closePlaylistPanel();
     if (app.add2listPanelOpen) closeAdd2listPanel();
@@ -58,6 +61,7 @@ export function setPanelState(panelId, className, openVarName, targetState) {
     const panels = {
         'helpPanelOpen': () => app.helpPanelOpen = targetState,
         'aboutPanelOpen': () => app.aboutPanelOpen = targetState,
+        'pluginsPanelOpen': () => app.pluginsPanelOpen = targetState,
         'themePanelOpen': () => app.themePanelOpen = targetState,
         'onboardingPanelOpen': () => app.onboardingPanelOpen = targetState,
     };
@@ -106,6 +110,18 @@ export function openHelpPanel() {
             content.innerHTML = COMMAND_LIST.map(
                 item => `<div class="help-item"><span class="command">${item.cmd}</span><span class="description">${item.desc}</span></div>`
             ).join('');
+            for (const item of pluginCommandHelp()) {
+                const row = document.createElement("div");
+                row.className = "help-item";
+                const command = document.createElement("span");
+                command.className = "command";
+                command.textContent = item.cmd;
+                const description = document.createElement("span");
+                description.className = "description";
+                description.textContent = item.desc;
+                row.append(command, description);
+                content.append(row);
+            }
         }
     }
 }

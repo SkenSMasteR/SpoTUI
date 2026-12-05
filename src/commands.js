@@ -10,6 +10,8 @@ import { handleVisualizerCommand, refreshVisualizer } from "./visualizer.js";
 import { getAllowedOnboardingCommands } from "./onboarding.js";
 import { openAboutPanel, closeActivePanel, openHelpPanel, openPlaylistPanel, openAdd2listPanel, openThemePanel } from "./panels.js";
 import { closeQueuePanel, openQueuePanel } from "./queue.js";
+import { openPluginsPanel } from "./plugins.js";
+import { dispatchPluginCommand } from "./spotui-api.js";
 import { getPlaylists } from "./playlists.js";
 import { openSearchPanel } from "./search.js";
 import { app } from "./state.js";
@@ -352,6 +354,7 @@ export async function execute(cmd, opts = {}) {
         openQueuePanel();
         return;
     }
+    if (command === "plugins") { await openPluginsPanel(); return; }
     if (command === "theme") { openThemePanel(); return; }
     if (command === "discord") {
         storageRemove(UPDATE_BANNER_KEY);
@@ -425,6 +428,7 @@ export async function execute(cmd, opts = {}) {
         jamSay("Usage: jam create | jam join <pin> | jam leave");
         return;
     }
+    await dispatchPluginCommand(command, args);
 }
 export function handleRepeatCommand(kind, arg) {
     try {

@@ -32,6 +32,7 @@ export const app = {
     activePane: "playlist",
     helpPanelOpen: false,
     aboutPanelOpen: false,
+    pluginsPanelOpen: false,
     themePanelOpen: false,
     onboardingPanelOpen: false,
     onboardingStage: "commands",

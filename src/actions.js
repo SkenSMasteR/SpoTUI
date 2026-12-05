@@ -1,3 +1,4 @@
+import { emitPluginEvent } from "./spotui-api.js";
 import { execute } from "./commands.js";
 import { ACTIONS_STORAGE_KEY } from "./constants.js";
 import { jamSay } from "./jam.js";
@@ -98,7 +99,9 @@ function paneTarget(target) {
 
 export function emitPaneClose(target) {
     const closed = paneTarget(target);
-    if (!closed || closed === "onboarding") return;
+    if (!closed) return;
+    emitPluginEvent("paneclose", closed);
+    if (closed === "onboarding") return;
     queueMicrotask(() => runPaneClose(closed));
 }
 

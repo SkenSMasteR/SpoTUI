@@ -173,6 +173,7 @@ export const COMMAND_LIST = [
     { cmd: "echo &lt;text&gt;", desc: "Display a message" },
     { cmd: "search &lt;query&gt;", desc: "Search Spotify" },
     { cmd: "about", desc: "Show about panel" },
+    { cmd: "plugins", desc: "Browse, install and remove plugins" },
     { cmd: "theme", desc: "Browse and apply themes" },
     { cmd: "standby", desc: "Enter standby mode (any key to exit)" },
     { cmd: "discord", desc: "Show the Discord update banner and re-enable it on boot" },

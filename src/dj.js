@@ -1,3 +1,4 @@
+import { openPluginsPanel } from "./plugins.js";
 import { openLyricsPanel } from "./lyrics.js";
 import { closeActivePanel, openAboutPanel, openHelpPanel, openPlaylistPanel, openThemePanel } from "./panels.js";
 import { app } from "./state.js";
@@ -6,6 +7,7 @@ const PREV_OPENERS = {
     lyrics: openLyricsPanel,
     help: openHelpPanel,
     about: openAboutPanel,
+    plugins: openPluginsPanel,
     playlist: openPlaylistPanel,
     theme: openThemePanel,
 };
@@ -21,6 +23,7 @@ function detectDjCover() {
 function currentPane() {
     if (app.lyricsPanelOpen) return "lyrics";
     if (app.helpPanelOpen) return "help";
+    if (app.pluginsPanelOpen) return "plugins";
     if (app.aboutPanelOpen) return "about";
     if (app.playlistPanelOpen) return "playlist";
     if (app.themePanelOpen) return "theme";

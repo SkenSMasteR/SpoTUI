@@ -46,6 +46,7 @@ body.spotui-help-panel #spotui-logo,
 body.spotui-theme-panel #spotui-logo,
 body.spotui-search-panel #spotui-logo,
 body.spotui-about-panel #spotui-logo,
+body.spotui-plugins-panel #spotui-logo,
 body.spotui-onboarding-panel #spotui-logo {
     top: 12px;
     transform: translate(-50%, 0) scale(0.6);
@@ -243,6 +244,7 @@ body.spotui-add2list-panel #spotui-output,
 body.spotui-queue-panel #spotui-output,
 body.spotui-help-panel #spotui-output,
 body.spotui-about-panel #spotui-output,
+body.spotui-plugins-panel #spotui-output,
 body.spotui-theme-panel #spotui-output,
 body.spotui-dj-panel #spotui-output,
 body.spotui-lyrics-panel #spotui-output {
@@ -256,6 +258,7 @@ body.spotui-cli-mode #spotui-output {
 #spotui-output::-webkit-scrollbar,
 #spotui-help-panel::-webkit-scrollbar,
 #spotui-about-panel::-webkit-scrollbar,
+#spotui-plugins-panel::-webkit-scrollbar,
 #spotui-theme-panel::-webkit-scrollbar,
 #spotui-playlist-list::-webkit-scrollbar,
 #spotui-add2list-list::-webkit-scrollbar,
@@ -687,7 +690,7 @@ body.spotui-queue-panel #spotui-queue-panel {
     transition-delay: 0.6s;
 }
 
-#spotui-help-panel, #spotui-about-panel, #spotui-theme-panel {
+#spotui-help-panel, #spotui-about-panel, #spotui-plugins-panel, #spotui-theme-panel {
     display: none;
     flex: 1 1 auto;
     flex-direction: column;
@@ -721,6 +724,7 @@ body.spotui-queue-panel #spotui-queue-panel {
 
 body.spotui-help-panel #spotui-help-panel,
 body.spotui-about-panel #spotui-about-panel,
+body.spotui-plugins-panel #spotui-plugins-panel,
 body.spotui-theme-panel #spotui-theme-panel {
     display: flex;
 }
@@ -786,7 +790,8 @@ body.spotui-theme-panel #spotui-theme-panel {
     font-weight: 600;
 }
 
-.theme-card button {
+.theme-card button,
+.spotui-plugin button {
     background: var(--panel-text-color, #ff8c42);
     color: #000;
     border: none;
@@ -796,13 +801,74 @@ body.spotui-theme-panel #spotui-theme-panel {
     font-weight: 600;
     cursor: pointer;
     border-radius: 4px;
-    margin-top: auto;
-    width: 100%;
     transition: background-color 0.2s ease;
 }
 
-.theme-card button:hover {
+.theme-card button {
+    margin-top: auto;
+    width: 100%;
+}
+
+.theme-card button:hover,
+.spotui-plugin button:enabled:hover {
     background-color: var(--panel-text-hover-color, #e07b39);
+}
+
+.spotui-plugin button {
+    margin-left: auto;
+}
+
+.spotui-plugin button:disabled {
+    background: transparent;
+    color: var(--panel-text-color, #ff8c42);
+    box-shadow: inset 0 0 0 1px var(--panel-border-color, currentColor);
+    cursor: default;
+}
+
+.spotui-plugin button:focus-visible {
+    outline: 2px solid var(--panel-text-color, #ff8c42);
+    outline-offset: 2px;
+}
+
+#spotui-plugins-panel .spotui-plugin:focus-within {
+    outline: 1px solid var(--panel-text-color, #ff8c42);
+    outline-offset: -1px;
+}
+
+#spotui-plugin-editor:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-bottom: 20px;
+}
+
+#spotui-plugin-source {
+    width: 100%;
+    box-sizing: border-box;
+    resize: vertical;
+    min-height: 180px;
+}
+
+#spotui-plugins-panel [role="tablist"] {
+    display: flex;
+}
+
+#spotui-plugins-panel [role="tab"] {
+    background: transparent;
+    color: var(--panel-text-color, #ff8c42);
+    border: 0;
+    border-bottom: 2px solid transparent;
+    padding: 8px 12px;
+    font: inherit;
+    cursor: pointer;
+}
+
+#spotui-plugins-panel [aria-selected="true"] {
+    border-bottom-color: currentColor;
+}
+
+#spotui-plugins-panel .spotui-theme-controls {
+    flex-wrap: wrap;
 }
 
 .spotui-theme-controls {
