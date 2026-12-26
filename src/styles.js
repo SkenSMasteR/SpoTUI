@@ -830,6 +830,12 @@ body.spotui-theme-panel #spotui-theme-panel {
     margin-left: auto;
 }
 
+.spotui-plugin-actions {
+    display: flex;
+    gap: 8px;
+    margin-left: auto;
+}
+
 .spotui-plugin button:disabled {
     background: transparent;
     color: var(--panel-text-color, #ff8c42);

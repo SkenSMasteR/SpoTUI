@@ -1,7 +1,7 @@
 import { closeActivePanel, setPanelState } from "./panels.js";
 import { app } from "./state.js";
 
-const pluginBranch = "test";
+const pluginBranch = "aux";
 let reloadPending = false;
 const repository = `https://raw.githubusercontent.com/SkenSMasteR/SpoTUI/${pluginBranch}/plugins`;
 
@@ -81,7 +81,7 @@ async function loadCatalog() {
         const response = await fetch(base + "/" + manifest, { cache: "no-store" });
         if (!response.ok) throw new Error(id);
         const metadata = await response.json();
-        return { id, name: metadata.name || id, description: metadata.description || "",
+        return { id, name: metadata.name || id, version: metadata.version || "", description: metadata.description || "",
             preview: files.has(folder + "/preview.png") ? base + "/preview.png" : "" };
     }));
 }
@@ -217,7 +217,8 @@ export async function openPluginsPanel() {
     }
 
     function addRow(plugin) {
-        const { id, name, description, preview } = plugin;
+        const latest = catalog.find(item => item.id === plugin.id) || plugin;
+        const { id, name, version, description, preview } = latest;
         const row = document.createElement("div");
         row.className = "spotui-plugin";
         row.dataset.pluginId = id;
@@ -238,27 +239,18 @@ export async function openPluginsPanel() {
             detail.textContent = description;
             info.append(detail);
         }
-        const button = document.createElement("button");
         const saved = installed.has(id);
-        button.textContent = active ? "Remove" : saved ? "Installed" : "Install";
-        button.disabled = Boolean(storageMessage) || pending.has(id) || (!active && saved);
-        button.onclick = async () => {
+        const buttons = document.createElement("div");
+        buttons.className = "spotui-plugin-actions";
+        const updatePlugin = async () => {
             pending.add(id);
-            button.disabled = true;
+            for (const button of buttons.querySelectorAll("button")) button.disabled = true;
             try {
-                if (saved) {
-                    await pluginStore("readwrite", store => store.delete(id));
-                } else {
-                    const response = await fetch(repository + "/" + encodeURIComponent(id) + "/main.js", { cache: "no-store" });
-                    if (!response.ok) {
-                        if (response.status === 404) throw new Error("Plugin script was not found.");
-                        if (response.status === 429) throw new Error("Plugin download is rate limited. Please wait and try again.");
-                        throw new Error("Plugin download failed with HTTP " + response.status + ".");
-                    }
-                    const code = await response.text();
-                    if (!code.trim()) throw new Error("Plugin script is empty.");
-                    await pluginStore("readwrite", store => store.put({ id, name, description, preview, code }));
-                }
+                const response = await fetch(repository + "/" + encodeURIComponent(id) + "/main.js", { cache: "no-store" });
+                if (!response.ok) throw new Error(response.status === 404 ? "Plugin script was not found." : "Plugin download failed with HTTP " + response.status + ".");
+                const code = await response.text();
+                if (!code.trim()) throw new Error("Plugin script is empty.");
+                await pluginStore("readwrite", store => store.put({ id, name, version, description, preview, code }));
                 reloadPending = true;
                 reloadButton.hidden = false;
             } catch (error) {
@@ -267,7 +259,37 @@ export async function openPluginsPanel() {
                 status.textContent = error.message || "Could not update " + name + ".";
             }
         };
-        row.append(info, button);
+        if (active) {
+            const remove = document.createElement("button");
+            remove.textContent = "Remove";
+            remove.disabled = Boolean(storageMessage) || pending.has(id);
+            remove.onclick = async () => {
+                try {
+                    await pluginStore("readwrite", store => store.delete(id));
+                    reloadPending = true;
+                    reloadButton.hidden = false;
+                    installed.delete(id);
+                    render();
+                } catch (error) {
+                    status.textContent = error.message || "Could not remove " + name + ".";
+                }
+            };
+            buttons.append(remove);
+            if (version && installed.get(id)?.version !== version) {
+                const update = document.createElement("button");
+                update.textContent = "Update";
+                update.disabled = Boolean(storageMessage) || pending.has(id);
+                update.onclick = updatePlugin;
+                buttons.append(update);
+            }
+        } else {
+            const button = document.createElement("button");
+            button.textContent = saved ? "Installed" : "Install";
+            button.disabled = Boolean(storageMessage) || pending.has(id) || saved;
+            button.onclick = updatePlugin;
+            buttons.append(button);
+        }
+        row.append(info, buttons);
         list.append(row);
     }
 
