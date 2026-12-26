@@ -1,0 +1,5 @@
+{
+  "name": "Actions Reborn",
+  "version": "1.0.0",
+  "description": "Restores SpoTUI actions as a plugin, with commands and pane close listeners."
+}
