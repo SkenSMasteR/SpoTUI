@@ -2,6 +2,7 @@ import { closeActivePanel, setPanelState } from "./panels.js";
 import { app } from "./state.js";
 
 const pluginBranch = "test";
+let reloadPending = false;
 const repository = `https://raw.githubusercontent.com/SkenSMasteR/SpoTUI/${pluginBranch}/plugins`;
 
 function pluginStore(mode, operation) {
@@ -91,7 +92,8 @@ export async function openPluginsPanel() {
     if (wasOpen) return;
     setPanelState("spotui-plugins-panel", "spotui-plugins-panel", "pluginsPanelOpen", true);
     const content = document.createElement("div");
-    document.querySelector("#spotui-plugins-panel .spotui-plugins-list").replaceChildren(content);
+    const pane = document.getElementById("spotui-plugins-panel");
+    pane.querySelector(".spotui-plugins-list").replaceChildren(content);
     content.innerHTML = `
         <div class="spotui-theme-controls">
             <div role="tablist" aria-label="Plugin source">
@@ -139,6 +141,13 @@ export async function openPluginsPanel() {
     const cancel = editor.querySelector('[type="button"]');
     const editorStatus = editor.querySelector('[role="status"]');
     const developmentId = "local:development";
+    const footer = document.createElement("footer");
+    footer.className = "spotui-plugin-footer";
+    footer.innerHTML = '<button type="button" class="spotui-plugin-reload" hidden>Reload Spotify</button>';
+    pane.append(footer);
+    const reloadButton = footer.querySelector("button");
+    reloadButton.hidden = !reloadPending;
+    reloadButton.onclick = () => location.reload();
 
     codeButton.onclick = () => {
         editor.hidden = !editor.hidden;
@@ -172,7 +181,8 @@ export async function openPluginsPanel() {
             } else {
                 await pluginStore("readwrite", store => store.delete(developmentId));
             }
-            location.reload();
+            reloadPending = true;
+            reloadButton.hidden = false;
         } catch {
             editorStatus.textContent = "Could not save the development plugin.";
             apply.disabled = false;
@@ -249,7 +259,8 @@ export async function openPluginsPanel() {
                     if (!code.trim()) throw new Error("Plugin script is empty.");
                     await pluginStore("readwrite", store => store.put({ id, name, description, preview, code }));
                 }
-                location.reload();
+                reloadPending = true;
+                reloadButton.hidden = false;
             } catch (error) {
                 pending.delete(id);
                 render();

@@ -705,6 +705,18 @@ body.spotui-queue-panel #spotui-queue-panel {
     background: var(--panel-bg-color, transparent);
 }
 
+#spotui-plugins-panel {
+    overflow: hidden;
+}
+
+#spotui-plugins-panel > .spotui-plugins-list {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    overflow-y: auto;
+}
+
 #spotui-help-panel {
     border: none;
     padding: 0;
@@ -869,6 +881,25 @@ body.spotui-theme-panel #spotui-theme-panel {
 
 #spotui-plugins-panel .spotui-theme-controls {
     flex-wrap: wrap;
+}
+
+#spotui-plugins-panel .spotui-plugin-footer {
+    flex: 0 0 auto;
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 12px;
+    background: var(--panel-bg-color, #121212);
+}
+
+#spotui-plugins-panel .spotui-plugin-reload:not([hidden]) {
+    padding: 8px 12px;
+    border: 1px solid var(--panel-border-color, #ff8c42);
+    border-radius: 4px;
+    background: var(--panel-text-color, #ff8c42);
+    color: #000;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
 }
 
 .spotui-theme-controls {
