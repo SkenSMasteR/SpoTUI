@@ -1,0 +1,5 @@
+{
+  "name": "Now Playing",
+  "version": "1.0.0",
+  "description": "Adds /playing with track, artist, album, playback progress and an entry in /help."
+}
