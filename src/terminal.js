@@ -1,5 +1,6 @@
 import { initAsciiAnimation } from "./ascii.js";
 import { execute } from "./commands.js";
+import { pluginCommandNames } from "./spotui-api.js";
 import { COMMAND_NAMES } from "./constants.js";
 import { initSearchPanel } from "./search.js";
 import { app, isAnyPanelOpen } from "./state.js";
@@ -51,6 +52,7 @@ export function createTerminal() {
     <div id="spotui-queue-info-popup" hidden>Play: press <span>Enter</span><br>Reorder: press <span>Tab</span><br>Remove: press <span>r</span></div>
 </div>
 <div id="spotui-help-panel" hidden><fieldset class="spotui-help-fieldset"><legend class="spotui-help-legend">Exit - Esc</legend><div class="spotui-help-content"></div></fieldset></div>
+<div id="spotui-plugins-panel" hidden><h2>Plugins</h2><div class="spotui-plugins-list"></div></div>
 <div id="spotui-about-panel" hidden></div>
 <div id="spotui-search-panel" hidden>
     <div id="spotui-search-bar">
@@ -110,7 +112,7 @@ export function createTerminal() {
                 tabIndex = -1;
             }
             const { slash, head, words, partial } = tabState;
-            const matches = [...new Set(COMMAND_NAMES
+            const matches = [...new Set([...COMMAND_NAMES, ...pluginCommandNames()]
                 .map((name) => name.split(/\s+/))
                 .filter((cmd) => cmd.length > words.length
                     && words.every((word, i) => cmd[i] === word)

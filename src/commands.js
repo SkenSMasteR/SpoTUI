@@ -1,8 +1,7 @@
-import { handleActionsCommand } from "./actions.js";
 import { applyCustomBarState, applyInputButtonsVisibility, applyInputColors, applyLyricColors, applyPanelColors, applyPlayerBarColors, applyPlayerBarVisibility, applyProgressBarColors, applyLyricLineSpacing, applyVisualizerColor, applyVisualizerGap, handleColorArgs, toggleLogo, updateCustomBar } from "./appearance.js";
 import { resetGrid } from "./ascii.js";
 import { initUpdateBanner, showRestartPopup } from "./banner.js";
-import { ACTIONS_STORAGE_KEY, ANIMATION_KEY, CUSTOM_BAR_ENABLED, CUSTOM_BAR_PROGRESS_STYLE, INPUT_BG, INPUT_BG_HOVER, INPUT_BORDER, INPUT_BUTTONS, INPUT_TEXT, KEYBIND_STORAGE_KEY, LAUNCHED_KEY, LYRICS_ANIMATION_KEY, LYRICS_COLOR_ACTIVE, LYRICS_COLOR_INACTIVE, LYRICS_COLOR_LIGHT_INACTIVE, LYRICS_LINE_SPACING, PANEL_BG, PANEL_BORDER, PANEL_TEXT, PLAYER_BAR_BG, PLAYER_BAR_BORDER, PLAYER_BAR_TEXT, PLAYER_BAR_VISIBLE, PROGRESS_BAR_BG, PROGRESS_BAR_FG, PROGRESS_STYLES, UPDATE_BANNER_KEY, VISUALIZER_BARS, VISUALIZER_COLOR, VISUALIZER_GAP, VISUALIZER_MODE, VISUALIZER_SMOOTH, WP_OPACITY_KEY, WP_URL_KEY } from "./constants.js";
+import { ANIMATION_KEY, CUSTOM_BAR_ENABLED, CUSTOM_BAR_PROGRESS_STYLE, INPUT_BG, INPUT_BG_HOVER, INPUT_BORDER, INPUT_BUTTONS, INPUT_TEXT, KEYBIND_STORAGE_KEY, LAUNCHED_KEY, LYRICS_ANIMATION_KEY, LYRICS_COLOR_ACTIVE, LYRICS_COLOR_INACTIVE, LYRICS_COLOR_LIGHT_INACTIVE, LYRICS_LINE_SPACING, PANEL_BG, PANEL_BORDER, PANEL_TEXT, PLAYER_BAR_BG, PLAYER_BAR_BORDER, PLAYER_BAR_TEXT, PLAYER_BAR_VISIBLE, PROGRESS_BAR_BG, PROGRESS_BAR_FG, PROGRESS_STYLES, UPDATE_BANNER_KEY, VISUALIZER_BARS, VISUALIZER_COLOR, VISUALIZER_GAP, VISUALIZER_MODE, VISUALIZER_SMOOTH, WP_OPACITY_KEY, WP_URL_KEY } from "./constants.js";
 import { getAllowedJamGuestCommands, jamCreate, jamJoin, jamLeave, jamSay } from "./jam.js";
 import { getKeybinds, isRestrictedThemeCommand, saveKeybinds, stripCommandPrefix } from "./keybinds.js";
 import { handleLyricsCommand, syncLyricsHighlight } from "./lyrics.js";
@@ -10,6 +9,8 @@ import { handleVisualizerCommand, refreshVisualizer } from "./visualizer.js";
 import { getAllowedOnboardingCommands } from "./onboarding.js";
 import { openAboutPanel, closeActivePanel, openHelpPanel, openPlaylistPanel, openAdd2listPanel, openThemePanel } from "./panels.js";
 import { closeQueuePanel, openQueuePanel } from "./queue.js";
+import { openPluginsPanel } from "./plugins.js";
+import { dispatchPluginCommand } from "./spotui-api.js";
 import { getPlaylists } from "./playlists.js";
 import { openSearchPanel } from "./search.js";
 import { app } from "./state.js";
@@ -121,10 +122,6 @@ export async function execute(cmd, opts = {}) {
             } else if (argsLower[1] === "all") {
                 saveKeybinds({});
             }
-            return;
-        }
-        if (argsLower[0] === "actions") {
-            handleActionsCommand(cleanedCmd);
             return;
         }
         if (argsLower.includes("-ly") && argsLower.includes("-cp")) {
@@ -305,18 +302,17 @@ export async function execute(cmd, opts = {}) {
             const launchedValue = storageGet(LAUNCHED_KEY);
             const bannerValue = storageGet(UPDATE_BANNER_KEY);
             const keybindsValue = storageGet(KEYBIND_STORAGE_KEY);
-            const actionsValue = storageGet(ACTIONS_STORAGE_KEY);
             storageClear();
             if (!fullRestore) {
                 if (launchedValue !== null) storageSet(LAUNCHED_KEY, launchedValue);
                 if (bannerValue !== null) storageSet(UPDATE_BANNER_KEY, bannerValue);
                 if (keybindsValue !== null) storageSet(KEYBIND_STORAGE_KEY, keybindsValue);
-                if (actionsValue !== null) storageSet(ACTIONS_STORAGE_KEY, actionsValue);
             }
             showRestartPopup("Wait 5 seconds and relaunch Spotify", true);
             setTimeout(() => location.reload(), 100);
             return;
         }
+        if (args[0]) await dispatchPluginCommand(args[0].toLowerCase(), args.slice(1));
         return;
     }
 
@@ -352,6 +348,7 @@ export async function execute(cmd, opts = {}) {
         openQueuePanel();
         return;
     }
+    if (command === "plugins") { await openPluginsPanel(); return; }
     if (command === "theme") { openThemePanel(); return; }
     if (command === "discord") {
         storageRemove(UPDATE_BANNER_KEY);
@@ -425,6 +422,7 @@ export async function execute(cmd, opts = {}) {
         jamSay("Usage: jam create | jam join <pin> | jam leave");
         return;
     }
+    await dispatchPluginCommand(command, args);
 }
 export function handleRepeatCommand(kind, arg) {
     try {

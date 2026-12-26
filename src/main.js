@@ -5,7 +5,10 @@ import { resumeJamFromStorage } from "./jam.js";
 import { handleHjklKeydown, handleKeybindKeydown } from "./keybinds.js";
 import { initDjBridge } from "./dj.js";
 import { initLyricsBridge, openLyricsPanel, waitForPlayerReadyThen } from "./lyrics.js";
+import { initPanelCloseEvents } from "./panels.js";
 import { isFirstBoot, launchFirstBootIfNeeded } from "./onboarding.js";
+import { initPluginApi } from "./spotui-api.js";
+import { restorePlugins } from "./plugins.js";
 import { initClassMap } from "./smvs.js";
 import { storageGet } from "./storage.js";
 import { injectStyle } from "./styles.js";
@@ -41,6 +44,10 @@ if (storageGet(LYRICS_ANIMATION_KEY) === "off") {
 // Create terminal when Spicetify API is ready
 if (Spicetify?.Platform) createTerminal();
 else setTimeout(createTerminal, 1500);
+
+initPluginApi(openLyricsPanel);
+initPanelCloseEvents();
+restorePlugins();
 
 // Initialize update banner after first boot onboarding is complete
 if (!isFirstBoot()) {

@@ -63,7 +63,7 @@ export function isRestrictedThemeCommand(cmd) {
     const cleaned = stripCommandPrefix(cmd).toLowerCase();
     const [command, sub] = cleaned.split(/\s+/);
     if (command === "jam") return true;
-    if (command === "tui" && (sub === "bind" || sub === "unbind" || sub === "actions" || sub === "restore")) return true;
+    if (command === "tui" && (sub === "bind" || sub === "unbind" || sub === "restore")) return true;
     return THEME_SKIP_CMD_REGEX.test(cleaned);
 }
 
