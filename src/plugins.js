@@ -35,7 +35,13 @@ function runPlugin({ code }) {
 export async function restorePlugins() {
     try {
         const plugins = await pluginStore("readonly", store => store.getAll());
-        plugins.forEach(runPlugin);
+        for (const plugin of plugins) {
+            try {
+                runPlugin(plugin);
+            } catch (error) {
+                console.error("SpoTUI plugin failed to start: " + plugin.name, error);
+            }
+        }
     } catch (error) {
         console.error("SpoTUI could not restore plugins", error);
     }
@@ -233,17 +239,21 @@ export async function openPluginsPanel() {
                 if (saved) {
                     await pluginStore("readwrite", store => store.delete(id));
                 } else {
-                    const response = await fetch(repository + "/" + encodeURIComponent(id) + "/main.js");
-                    if (!response.ok) throw new Error("Download failed");
+                    const response = await fetch(repository + "/" + encodeURIComponent(id) + "/main.js", { cache: "no-store" });
+                    if (!response.ok) {
+                        if (response.status === 404) throw new Error("Plugin script was not found.");
+                        if (response.status === 429) throw new Error("Plugin download is rate limited. Please wait and try again.");
+                        throw new Error("Plugin download failed with HTTP " + response.status + ".");
+                    }
                     const code = await response.text();
-                    const record = { id, name, description, preview, code };
-                    await pluginStore("readwrite", store => store.put(record));
+                    if (!code.trim()) throw new Error("Plugin script is empty.");
+                    await pluginStore("readwrite", store => store.put({ id, name, description, preview, code }));
                 }
                 location.reload();
-            } catch {
+            } catch (error) {
                 pending.delete(id);
                 render();
-                status.textContent = "Could not " + button.textContent.toLowerCase() + " " + name + ".";
+                status.textContent = error.message || "Could not update " + name + ".";
             }
         };
         row.append(info, button);
