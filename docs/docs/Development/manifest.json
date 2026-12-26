@@ -18,6 +18,11 @@
       "slug": "command-reference"
     },
     {
+      "file": "Plugin Development.md",
+      "title": "Plugin Development",
+      "slug": "plugin-development"
+    },
+    {
       "file": "Building Your Theme.md",
       "title": "Building Your Theme",
       "slug": "building-your-theme"
