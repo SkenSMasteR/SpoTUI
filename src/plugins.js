@@ -181,8 +181,8 @@ export async function openPluginsPanel() {
             } else {
                 await pluginStore("readwrite", store => store.delete(developmentId));
             }
-            reloadPending = true;
-            reloadButton.hidden = false;
+            editorStatus.textContent = "Saved. Reloading Spotify...";
+            setTimeout(() => location.reload(), 100);
         } catch {
             editorStatus.textContent = "Could not save the development plugin.";
             apply.disabled = false;

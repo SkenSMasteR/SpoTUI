@@ -1,4 +1,3 @@
-import { emitPaneClose } from "./actions.js";
 import { normalizeTrackItem } from "./playlists.js";
 import { app } from "./state.js";
 
@@ -124,7 +123,6 @@ function handleQueueKeydown(e) {
 }
 
 export function closeQueuePanel() {
-    const wasOpen = app.queuePanelOpen;
     app.queuePanelOpen = false;
     app.queueGrab = -1;
     document.body.classList.remove("spotui-queue-panel");
@@ -134,7 +132,6 @@ export function closeQueuePanel() {
     if (input) input.focus();
     document.removeEventListener("keydown", handleQueueKeydown, true);
     Spicetify.Player.removeEventListener("songchange", onSongChange);
-    if (wasOpen) emitPaneClose("queue");
 }
 
 export function openQueuePanel() {

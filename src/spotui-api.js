@@ -36,7 +36,7 @@ export function pluginCommandHelp() {
     return [...commands].map(([cmd, entry]) => ({ cmd, desc: entry.description }));
 }
 
-export function initPluginApi() {
+export function initPluginApi(openLyrics) {
     window.SpoTUI = {
         registerCommand,
         on(name, handler) {
@@ -46,6 +46,7 @@ export function initPluginApi() {
         },
         echo: jamSay,
         runCommand: command => execute(command),
+        openLyrics,
         getAccentColor: getSpotuiAccentColor,
         closePane: closeActivePanel
     };
