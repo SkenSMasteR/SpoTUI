@@ -1,4 +1,3 @@
-import { emitPaneClose } from "./actions.js";
 import { LRC_STAMP_REGEX, LRC_STAMP_STRIP_REGEX, LYRICS_STORAGE_KEY } from "./constants.js";
 import { closeActivePanel, handleGlobalEsc } from "./panels.js";
 import { normalizeTrackItem } from "./playlists.js";
@@ -604,6 +603,7 @@ export function pollForTrackThenReload() {
 
 // Open lyrics panel and start syncing with playback
 export function openLyricsPanel() {
+    if (app.lyricsPanelOpen) return;
     closeActivePanel();
     app.lyricsPanelOpen = true;
     storeLyricsOpen(true);
@@ -655,7 +655,6 @@ export function closeLyricsPanel() {
         document.body.classList.remove("spotui-lyrics-panel");
     }
     if (app.lyricsSyncInterval) { clearInterval(app.lyricsSyncInterval); app.lyricsSyncInterval = null; }
-    emitPaneClose("lyrics");
 }
 
 // Attach event listener for track changes to reload lyrics

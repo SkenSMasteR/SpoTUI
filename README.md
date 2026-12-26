@@ -53,12 +53,6 @@ Type `help` in the SpoTUI command bar to see a list of available commands.
 | `tui bind "<Letter>" "<command>"` | Binds Alt+`<Letter>` to run a TUI command |
 | `tui unbind "<Letter>"` | Remove the Alt+<Letter> keybind |
 | `tui bind clear` | Remove all keybinds |
-| `tui actions create <name>` | Create a named action |
-| `tui actions "<name>" "<listener>" "<command>"` | Bind an action to a listener |
-| `tui actions list` | List saved actions |
-| `tui actions enable <name>` | Enable an action |
-| `tui actions disable <name>` | Disable an action |
-| `tui actions delete <name>` | Delete an action |
 | `tui -wp off` | Remove wallpaper |
 | `tui -ly -cp -active <#hex> -inactive <#hex> -near <#hex>` | Set lyrics colors |
 | `tui -ly -cp off` | Reset lyrics colors |
@@ -112,27 +106,66 @@ Type `help` in the SpoTUI command bar to see a list of available commands.
 | `jam leave` | Leave the current jam |
 | `help` | Show the help panel |
 
-## Action Targets
+## Plugin API
 
-Actions run a command when a listener fires. Create one, then bind it:
+Installed plugins run as JavaScript on Spotify startup. Use `window.SpoTUI` from a plugin's `main.js`. For example, this adds a command with Tab completion:
 
-```bash
-tui actions create autolyrics
-tui actions "autolyrics" "actions:spotui@pane_close>!lyrics" "lyrics on"
+```js
+SpoTUI.registerCommand("my-track", ({ echo }) => {
+    echo(Spicetify.Player.data?.item?.name || "No track selected");
+});
 ```
 
-| Target | Description |
-|--------|-------------|
-| `actions:spotui@pane_close` | Fires when any pane closes |
-| `actions:spotui@pane_close>help` | Fires when the help pane closes |
-| `actions:spotui@pane_close>about` | Fires when the about pane closes |
-| `actions:spotui@pane_close>playlist` | Fires when the playlist pane closes |
-| `actions:spotui@pane_close>theme` | Fires when the theme pane closes |
-| `actions:spotui@pane_close>lyrics` | Fires when the lyrics pane closes |
-| `actions:spotui@pane_close>search` | Fires when the search pane closes |
-| `actions:spotui@pane_close>!<pane>` | Fires when any pane except `<pane>` closes |
-| `actions:spotui@pane_close><pane> \| spotui@pane_close><pane>` | Fires when any listed pane closes |
-| `actions:spotui@pane_close>!<pane> \| spotui@pane_close>!<pane>` | Fires when the closed pane is none of the listed panes |
+| Method | Behavior |
+| --- | --- |
+| `registerCommand(name, handler, description = "")` | Adds a command with Tab completion and a /help entry, and returns an unregister function. The handler receives `{ command, args, echo }` and may be async. Built-in commands take priority. |
+| `on(event, handler)` | Subscribes to an event and returns an unsubscribe function. The handler receives the event detail directly. |
+| `echo(text)` | Displays a toast notification. |
+| `runCommand(text)` | Runs a terminal command and returns a promise. |
+| `openLyrics()` | Opens the SpoTUI lyrics panel. |
+| `getAccentColor()` | Returns the active SpoTUI accent color. |
+| `closePane()` | Closes the active SpoTUI pane. |
+
+Plugins can subscribe to the `command` event or listen directly on `document` using the `spotui:command` event. The `paneclose` event fires when any SpoTUI pane closes; its detail is the pane's CSS class name.
+
+<details>
+  <summary>Deprecated Actions documentation</summary>
+
+  <h2>⚠️ ACTIONS ARE DEPRECATED ⚠️</h2>
+
+  **Actions were introduced in `spotui@2.3.3` and work through `spotui@2.8.0`. They are removed from later versions. Use plugins for event-driven features.**
+
+  Actions run a command when a listener fires. Create one, then bind it:
+
+  ```bash
+  tui actions create autolyrics
+  tui actions "autolyrics" "actions:spotui@pane_close>!lyrics" "lyrics on"
+  ```
+
+  | Command | Description |
+  |---------|-------------|
+  | `tui actions create <name>` | Create a named action |
+  | `tui actions "<name>" "<listener>" "<command>"` | Bind an action to a listener |
+  | `tui actions list` | List saved actions |
+  | `tui actions enable <name>` | Enable an action |
+  | `tui actions disable <name>` | Disable an action |
+  | `tui actions delete <name>` | Delete an action |
+
+  ### Action Targets
+
+  | Target | Description |
+  |--------|-------------|
+  | `actions:spotui@pane_close` | Fires when any pane closes |
+  | `actions:spotui@pane_close>help` | Fires when the help pane closes |
+  | `actions:spotui@pane_close>about` | Fires when the about pane closes |
+  | `actions:spotui@pane_close>playlist` | Fires when the playlist pane closes |
+  | `actions:spotui@pane_close>theme` | Fires when the theme pane closes |
+  | `actions:spotui@pane_close>lyrics` | Fires when the lyrics pane closes |
+  | `actions:spotui@pane_close>search` | Fires when the search pane closes |
+  | `actions:spotui@pane_close>!<pane>` | Fires when any pane except `<pane>` closes |
+  | `actions:spotui@pane_close><pane> \| spotui@pane_close><pane>` | Fires when any listed pane closes |
+  | `actions:spotui@pane_close>!<pane> \| spotui@pane_close>!<pane>` | Fires when the closed pane is none of the listed panes |
+</details>
 
 ## Custom Play Bar Progress Styles
 
@@ -271,27 +304,6 @@ SkenS - https://github.com/SkenSMasteR
   </table>
   > Note: If you are using Spicetify v3, follow the guide in the "spotui@&lt;version&gt;" release.
 </details>
-
-## Plugin API
-
-Installed plugins run as JavaScript on Spotify startup. Use `window.SpoTUI` from a plugin's `main.js`. For example, this adds a command with Tab completion:
-
-```js
-SpoTUI.registerCommand("my-track", ({ echo }) => {
-    echo(Spicetify.Player.data?.item?.name || "No track selected");
-});
-```
-
-| Method | Behavior |
-| --- | --- |
-| `registerCommand(name, handler, description = "")` | Adds a command with Tab completion and a /help entry, and returns an unregister function. The handler receives `{ command, args, echo }` and may be async. Built-in commands take priority. |
-| `on(event, handler)` | Subscribes to an event and returns an unsubscribe function. The handler receives the event detail directly. |
-| `echo(text)` | Displays a toast notification. |
-| `runCommand(text)` | Runs a terminal command, returns a promise. |
-| `getAccentColor()` | Returns the active SpoTUI accent color. |
-| `closePane()` | Closes the active SpoTUI pane. |
-
-Events include `command` (a command passed through to plugins) and `paneclose` (pane name from SpoTUI's close actions). Plugins can also listen directly on `document` using the `spotui:` prefix, such as `spotui:command`.
 
 ## License
 

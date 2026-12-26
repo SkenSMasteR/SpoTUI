@@ -1,4 +1,3 @@
-import { emitPaneClose } from "./actions.js";
 import { jamSay } from "./jam.js";
 import { openAdd2listPanel } from "./panels.js";
 import { app } from "./state.js";
@@ -316,8 +315,7 @@ export async function handleSearchPanelKeydown(e) {
     }
 }
 
-export function closeSearchPanel(opts = {}) {
-    const wasOpen = app.searchPanelOpen;
+export function closeSearchPanel() {
     app.searchPanelOpen = false;
     app.searchAutocomplete = "";
     const ghost = document.getElementById("spotui-search-ghost");
@@ -337,7 +335,6 @@ export function closeSearchPanel(opts = {}) {
     }
     const input = document.getElementById("spotui-input");
     if (input) input.focus();
-    if (wasOpen && !opts.silent) emitPaneClose("search");
 }
 
 export function openSearchPanel(query = "") {

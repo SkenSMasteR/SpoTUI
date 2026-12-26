@@ -5,6 +5,7 @@ import { resumeJamFromStorage } from "./jam.js";
 import { handleHjklKeydown, handleKeybindKeydown } from "./keybinds.js";
 import { initDjBridge } from "./dj.js";
 import { initLyricsBridge, openLyricsPanel, waitForPlayerReadyThen } from "./lyrics.js";
+import { initPanelCloseEvents } from "./panels.js";
 import { isFirstBoot, launchFirstBootIfNeeded } from "./onboarding.js";
 import { initPluginApi } from "./spotui-api.js";
 import { restorePlugins } from "./plugins.js";
@@ -44,7 +45,8 @@ if (storageGet(LYRICS_ANIMATION_KEY) === "off") {
 if (Spicetify?.Platform) createTerminal();
 else setTimeout(createTerminal, 1500);
 
-initPluginApi();
+initPluginApi(openLyricsPanel);
+initPanelCloseEvents();
 restorePlugins();
 
 // Initialize update banner after first boot onboarding is complete

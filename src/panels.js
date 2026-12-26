@@ -1,5 +1,4 @@
 import { pluginCommandHelp } from "./spotui-api.js";
-import { emitPaneClose } from "./actions.js";
 import { resetAllSettings } from "./appearance.js";
 import { execute } from "./commands.js";
 import { ADD_THEME_IMG_ERR, ADD_THEME_IMG_OK, COMMAND_LIST } from "./constants.js";
@@ -9,16 +8,25 @@ import { closeOnboardingPanel } from "./onboarding.js";
 import { getPlaylists, handlePlaylistPanelKeydown, renderPlaylistListVirtual, renderPlaylistPanel } from "./playlists.js";
 import { closeQueuePanel } from "./queue.js";
 import { closeSearchPanel } from "./search.js";
+import { emitPluginEvent } from "./spotui-api.js";
 import { app } from "./state.js";
 import { print } from "./terminal.js";
 import { createAddThemeCard, createThemeCard, loadThemeChannel } from "./themes.js";
 
-const PANE_TARGETS = {
-    helpPanelOpen: "help",
-    aboutPanelOpen: "about",
-    pluginsPanelOpen: "plugins",
-    themePanelOpen: "theme",
-};
+let panelCloseObserver;
+
+export function initPanelCloseEvents() {
+    if (!document.body || panelCloseObserver) return;
+    let openPanels = new Set([...document.body.classList].filter(name => /^spotui-.+-panel$/.test(name)));
+    panelCloseObserver = new MutationObserver(() => {
+        const current = new Set([...document.body.classList].filter(name => /^spotui-.+-panel$/.test(name)));
+        for (const name of openPanels) {
+            if (!current.has(name)) emitPluginEvent("paneclose", name);
+        }
+        openPanels = current;
+    });
+    panelCloseObserver.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+}
 
 // Global Escape key handler - closes active panels
 export function handleGlobalEsc(e) {
@@ -57,7 +65,6 @@ export function closeActivePanel() {
 
 // Generic panel state manager
 export function setPanelState(panelId, className, openVarName, targetState) {
-    const wasOpen = Boolean(app[openVarName]);
     const panels = {
         'helpPanelOpen': () => app.helpPanelOpen = targetState,
         'aboutPanelOpen': () => app.aboutPanelOpen = targetState,
@@ -76,7 +83,6 @@ export function setPanelState(panelId, className, openVarName, targetState) {
     }
     if (targetState) document.addEventListener("keydown", handleGlobalEsc);
     else document.removeEventListener("keydown", handleGlobalEsc);
-    if (!targetState && wasOpen) emitPaneClose(PANE_TARGETS[openVarName] || "");
 }
 
 function handleHelpKeydown(e) {
@@ -144,7 +150,6 @@ export function openAboutPanel() {
 }
 
 export function closePlaylistPanel() {
-    const wasOpen = app.playlistPanelOpen;
     app.playlistPanelOpen = false;
     app.playlistSortOpen = false;
     app.playlistFindOpen = false;
@@ -161,7 +166,6 @@ export function closePlaylistPanel() {
     const input = document.getElementById("spotui-input");
     if (input) input.focus();
     document.removeEventListener("keydown", handlePlaylistPanelKeydown);
-    if (wasOpen) emitPaneClose("playlist");
 }
 
 // Open playlist panel and load users playlists
@@ -194,7 +198,6 @@ export async function openPlaylistPanel() {
 }
 
 export function closeAdd2listPanel() {
-    const wasOpen = app.add2listPanelOpen;
     app.add2listPanelOpen = false;
     app.add2listTrackUri = null;
     document.body.classList.remove("spotui-add2list-panel");
@@ -203,13 +206,11 @@ export function closeAdd2listPanel() {
     const input = document.getElementById("spotui-input");
     if (input) input.focus();
     document.removeEventListener("keydown", handlePlaylistPanelKeydown);
-    if (wasOpen) emitPaneClose("add2list");
 }
 
 export async function openAdd2listPanel(trackUri = null) {
     if (app.add2listPanelOpen) { closeAdd2listPanel(); return; }
-    // When triggering add2list from search, the panes switch. And we dont want something like autolyrics to trigger at the same time as the add2list pane.
-    if (app.searchPanelOpen) closeSearchPanel({ silent: true });
+    if (app.searchPanelOpen) closeSearchPanel();
     else closeActivePanel();
 
     try {
