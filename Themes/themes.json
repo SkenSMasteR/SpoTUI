@@ -565,5 +565,23 @@
     "author": "displayname667",
     "author_github": "displayname667",
     "created_at": 1791594970.993262
-  }
+  },
+  {
+  "id": "Q2hhaW5lZCBFeWU=",
+  "name": "Chained Eye",
+  "screenshot_url": "https://r2.fivemanage.com/fWvF3bkQF5P0rKIyhTcaU/preview.png",
+  "commands": [
+    "tui -wp off",
+    "tui -l on",
+    "tui -inputs -bg #000000 -bg-hover #1a0006 -text #ffffff -border #ff2448",
+    "tui -bar -bg #090909 -border #555555 -text #ff2448",
+    "tui -progress -bg #1a0006 -fg #ff2448",
+    "tui -ly -cp -active #ff2448 -inactive #3a0a12 -near #8a1428",
+    "tui -panel -bg #000000 -border #ff2448 -text #ffffff",
+    "tui -viz -color #ff2448"
+  ],
+  "author": "Ghxst",
+  "author_github": "Ghost1288",
+  "created_at": 1796421339.3991609
+}
 ]
