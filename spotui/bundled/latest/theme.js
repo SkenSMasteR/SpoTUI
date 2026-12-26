@@ -50,7 +50,6 @@
     const JAM_SEEK_DRIFT_MS = 400; // Tolerated position drift before forcing seek
 
     const KEYBIND_STORAGE_KEY = "spotui:keybinds";
-    const ACTIONS_STORAGE_KEY = "spotui:actions";
     const DISCORD_INVITE_URL = "https://discord.gg/WTzBEKDeKg";
     const LAUNCHED_KEY = "spotui:launched";
 
@@ -105,7 +104,7 @@
 
     // Validation and parsing patterns
     const HEX_COLOR_REGEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
-    const THEME_SKIP_CMD_REGEX = /^(?:tui\s+(?:bind|unbind|actions|restore)\b|jam\b)/i;
+    const THEME_SKIP_CMD_REGEX = /^(?:tui\s+(?:bind|unbind|restore)\b|jam\b)/i;
     const LRC_STAMP_REGEX = /\[(\d{1,2}):(\d{2}(?:\.\d+)?)\]/g; // LRC timestamp [mm:ss.ms]
     const LRC_STAMP_STRIP_REGEX = /\[\d{1,2}:\d{2}(?:\.\d+)?\]/g;
 
@@ -124,12 +123,6 @@
         { cmd: 'tui bind "&lt;Letter&gt;" "&lt;command&gt;"', desc: "Bind Alt+&lt;Letter&gt; to run a TUI command" },
         { cmd: 'tui unbind "&lt;Letter&gt;"', desc: "Remove the Alt+&lt;Letter&gt; keybind" },
         { cmd: "tui bind clear", desc: "Remove all keybinds" },
-        { cmd: "tui actions create &lt;name&gt;", desc: "Create a named action" },
-        { cmd: "tui actions &lt;name&gt; &lt;listener&gt; &lt;command&gt;", desc: "Bind an action to a listener" },
-        { cmd: "tui actions list", desc: "List saved actions" },
-        { cmd: "tui actions enable &lt;name&gt;", desc: "Enable an action" },
-        { cmd: "tui actions disable &lt;name&gt;", desc: "Disable an action" },
-        { cmd: "tui actions delete &lt;name&gt;", desc: "Delete an action" },
         { cmd: "tui -ly -cp -active &lt;#hex&gt; -inactive &lt;#hex&gt; -near &lt;#hex&gt;", desc: "Set lyrics colors" },
         { cmd: "tui -ly -cp off", desc: "Reset lyrics colors" },
         { cmd: "tui -ly -animation &lt;on/off&gt;", desc: "Toggle lyrics loader animation" },
@@ -174,6 +167,7 @@
         { cmd: "echo &lt;text&gt;", desc: "Display a message" },
         { cmd: "search &lt;query&gt;", desc: "Search Spotify" },
         { cmd: "about", desc: "Show about panel" },
+        { cmd: "plugins", desc: "Browse, install and remove plugins" },
         { cmd: "theme", desc: "Browse and apply themes" },
         { cmd: "standby", desc: "Enter standby mode (any key to exit)" },
         { cmd: "discord", desc: "Show the Discord update banner and re-enable it on boot" },
@@ -221,6 +215,7 @@
         activePane: "playlist",
         helpPanelOpen: false,
         aboutPanelOpen: false,
+        pluginsPanelOpen: false,
         themePanelOpen: false,
         onboardingPanelOpen: false,
         onboardingStage: "commands",
@@ -1183,7 +1178,7 @@
         const cleaned = stripCommandPrefix(cmd).toLowerCase();
         const [command, sub] = cleaned.split(/\s+/);
         if (command === "jam") return true;
-        if (command === "tui" && (sub === "bind" || sub === "unbind" || sub === "actions" || sub === "restore")) return true;
+        if (command === "tui" && (sub === "bind" || sub === "unbind" || sub === "restore")) return true;
         return THEME_SKIP_CMD_REGEX.test(cleaned);
     }
 
@@ -1330,6 +1325,416 @@
 
     function restoreVisualizer() {
         if (storageGet(VISUALIZER_STORAGE_KEY) === "1") handleVisualizerCommand("on", true);
+    }
+
+    // Singleton promise for theme feed
+
+    // Load theme catalog from remote server
+    function loadThemeFeed(onLoad, onError) {
+        if (window.spotuiThemes && window.spotuiThemes.length) {
+            onLoad();
+            return;
+        }
+        if (!app.themesFeedPromise) {
+            app.themesFeedPromise = new Promise((resolve, reject) => {
+                const script = document.createElement("script");
+                script.src = `${THEME_HOST}themes.js?_=${Math.floor(Date.now() / 1000)}`;
+                script.onload = () => {
+                    try {
+                        if (window.spotuiThemes && window.spotuiThemes.length) {
+                            resolve();
+                        } else {
+                            reject(new Error("Theme feed loaded but empty"));
+                        }
+                    } finally {
+                        script.remove();
+                    }
+                };
+                script.onerror = () => {
+                    try {
+                        reject(new Error("Failed to load themes"));
+                    } finally {
+                        script.remove();
+                    }
+                };
+                document.body.appendChild(script);
+            });
+            app.themesFeedPromise.then(
+                () => { app.themesFeedPromise = null; },
+                () => { app.themesFeedPromise = null; }
+            );
+        }
+        app.themesFeedPromise.then(onLoad, onError);
+    }
+
+    const channelCache = {};
+    const channelInflight = {};
+
+    function loadThemeChannel(channel, force = false) {
+        const key = THEME_CHANNELS[channel] ? channel : "live";
+        if (!force && channelCache[key]) return Promise.resolve(channelCache[key].slice());
+        if (!force && channelInflight[key]) return channelInflight[key];
+        const src = `${THEME_CHANNELS[key]}?_=${Math.floor(Date.now() / 1000)}`;
+        const promise = new Promise((resolve, reject) => {
+            const script = document.createElement("script");
+            script.src = src;
+            script.onload = () => {
+                try {
+                    const themes = (window.spotuiThemes || []).slice();
+                    if (themes.length) {
+                        channelCache[key] = themes;
+                        resolve(themes.slice());
+                    } else {
+                        reject(new Error("Theme feed loaded but empty"));
+                    }
+                } finally {
+                    script.remove();
+                    delete channelInflight[key];
+                }
+            };
+            script.onerror = () => {
+                try {
+                    reject(new Error("Failed to load themes"));
+                } finally {
+                    script.remove();
+                    delete channelInflight[key];
+                }
+            };
+            document.body.appendChild(script);
+        });
+        channelInflight[key] = promise;
+        return promise;
+    }
+
+    function createAddThemeCard(imgUrl, channel) {
+        const stable = channel === "stable";
+        const label = stable ? "Contribute" : "Add yours";
+        const url = stable ? "https://github.com/SkenSMasteR/SpoTUI/blob/aux/Themes/themes.json" : THEME_HOST;
+        const card = document.createElement("div");
+        card.className = "theme-card";
+        card.innerHTML = `
+        <h3>${label}</h3>
+        <img src="${imgUrl}" alt="${label}">
+        <button>${stable ? "Contribute" : "Add"}</button>
+    `;
+        card.querySelector("button").addEventListener("click", () => {
+            window.open(url, "_blank");
+        });
+        return card;
+    }
+
+    function createThemeCard(theme) {
+        const card = document.createElement("div");
+        card.className = "theme-card";
+        const title = document.createElement("h3");
+        title.textContent = theme.name || "";
+        const img = document.createElement("img");
+        img.src = theme.screenshot_url || "";
+        img.alt = `${theme.name || ""} screenshot`;
+        const btn = document.createElement("button");
+        btn.textContent = "Apply";
+        btn.dataset.commands = JSON.stringify(theme.commands || []);
+        card.appendChild(title);
+        card.appendChild(img);
+        card.appendChild(btn);
+        return card;
+    }
+    // Apply community theme by name
+    function applyThemeByName(themeName, opts = {}) {
+        const skipNonTui = Boolean(opts.skipNonTui);
+        const apply = async (themes) => {
+            const theme = (themes || []).find((t) => t.name === themeName);
+            if (!theme) return null;
+            resetAllSettings();
+            if (Array.isArray(theme.commands)) {
+                const commands = theme.commands.filter((cmd) => {
+                    const text = String(cmd || "").trim();
+                    return text && (!skipNonTui || text.startsWith("tui")) && !isRestrictedThemeCommand(text);
+                });
+                const pending = [];
+                commands.forEach((cmd, idx) => {
+                    pending.push(
+                        new Promise((res, rej) => {
+                            setTimeout(() => {
+                                execute(cmd, { bypassOnboarding: skipNonTui, fromTheme: true }).then(res, rej);
+                            }, idx * 120);
+                        })
+                    );
+                });
+                await Promise.all(pending);
+            }
+            return theme;
+        };
+        if (opts.channel) {
+            return loadThemeChannel(opts.channel).then((themes) => apply(themes));
+        }
+        return new Promise((resolve, reject) => {
+            loadThemeFeed(
+                async () => {
+                    try {
+                        resolve(await apply(window.spotuiThemes || []));
+                    } catch (err) {
+                        reject(err);
+                    }
+                },
+                () => reject(new Error("Failed to load themes"))
+            );
+        });
+    }
+
+    // Encode theme name for theme ID generation
+    function encodeThemeName(name) {
+        try {
+            return btoa(unescape(encodeURIComponent(String(name || ""))));
+        } catch (e) {
+            return "";
+        }
+    }
+
+    function getThemeSelectionList(themes, showAll = false) {
+        if (showAll) return themes;
+
+        const curated = themes.filter((theme) => {
+            const themeId = String(theme?.id || "");
+            const encodedName = encodeThemeName(theme?.name);
+            return FIRST_BOOT_THEME_IDS.has(themeId) || FIRST_BOOT_THEME_IDS.has(encodedName);
+        });
+
+        if (curated.length) return curated;
+        return themes.slice(0, 3);
+    }
+
+    // Mark that the user has launched SpoTUI at least once
+    function markLaunched() {
+        storageSet(LAUNCHED_KEY, "1");
+    }
+
+    // Check if this is the users first time using SpoTUI
+    function isFirstBoot() {
+        return storageGet(LAUNCHED_KEY) !== "1";
+    }
+
+    function closeOnboardingPanel() {
+        const wasFirstBoot = app.onboardingPanelOpen && app.onboardingStage === "done";
+        app.onboardingPanelOpen = false;
+        app.onboardingStage = "commands";
+        app.onboardingShowAllThemes = false;
+        document.body.classList.remove("spotui-onboarding-panel");
+        const panel = document.getElementById("spotui-onboarding-panel");
+        if (panel) panel.hidden = true;
+        const input = document.getElementById("spotui-input");
+        if (input) input.focus();
+        document.removeEventListener("keydown", handleGlobalEsc);
+        if (wasFirstBoot) initUpdateBanner();
+    }
+    function openOnboardingPanel() {
+        if (app.onboardingPanelOpen) return;
+        closeActivePanel();
+        app.onboardingPanelOpen = true;
+        document.body.classList.add("spotui-onboarding-panel");
+        const panel = document.getElementById("spotui-onboarding-panel");
+        if (panel) panel.hidden = false;
+        const input = document.getElementById("spotui-input");
+        if (input) input.focus();
+        document.addEventListener("keydown", handleGlobalEsc);
+    }
+
+    // Create theme card for onboarding selection
+    function onboardingThemeCard(theme) {
+        const button = document.createElement("button");
+        button.className = "spotui-onboarding-theme";
+        button.dataset.themeName = theme.name || "";
+        const img = document.createElement("img");
+        img.src = theme.screenshot_url || "";
+        img.alt = `${theme.name || ""} screenshot`;
+        const label = document.createElement("span");
+        label.textContent = theme.name || "";
+        button.appendChild(img);
+        button.appendChild(label);
+        return button;
+    }
+
+    // Render current onboarding stage content
+    function renderOnboardingStage(panel) {
+        if (app.onboardingStage === "commands") {
+            panel.innerHTML = `
+            <div class="spotui-onboarding-stage">
+                <div class="spotui-onboarding-copy">
+                    <div class="spotui-onboarding-kicker">Onboarding · stage 1</div>
+                    <h2>Learn commands.</h2>
+                    <p>These are some of the most common commands you can use, try them out!</p>
+                </div>
+                <div class="spotui-onboarding-primer">
+                    <div class="help-item"><span class="command">p</span><span class="description">Play / pause</span></div>
+                    <div class="help-item"><span class="command">v 50</span><span class="description">Set volume to 50%</span></div>
+                    <div class="help-item"><span class="command">loop</span><span class="description">Loop current playlist</span></div>
+                </div>
+                <div class="spotui-onboarding-callout">
+                    <div class="arrow">↙</div>
+                    <div>Enter <code>p</code> to play and pause.</div>
+                </div>
+                <div class="spotui-onboarding-actions centered">
+                    <button id="spotui-onboarding-next" class="spotui-control-btn">Next</button>
+                </div>
+            </div>
+        `;
+            document.getElementById("spotui-onboarding-next")?.addEventListener("click", () => {
+                app.onboardingStage = "themes";
+                renderOnboardingPanel();
+            });
+        } else if (app.onboardingStage === "themes") {
+            const themes = getThemeSelectionList(window.spotuiThemes || [], app.onboardingShowAllThemes);
+            const themeCards = themes.map(onboardingThemeCard);
+            panel.innerHTML = `
+            <div class="spotui-onboarding-stage">
+                <div class="spotui-onboarding-copy">
+                    <div class="spotui-onboarding-kicker">Onboarding · stage 2</div>
+                    <h2>Pick theme.</h2>
+                    <p>These are some of the most popular themes. Choose the one that fits your style!</p>
+                    <p>You dont like the top 3? Click "View all" to see more themes.</p>
+                    <p>Don't worry, you can change theme any time with <code>theme</code>.</p>
+                </div>
+                <div class="theme-grid spotui-onboarding-grid"></div>
+                <div class="spotui-onboarding-actions centered">
+                    <button id="spotui-onboarding-view-all" class="spotui-control-btn">View all</button>
+                </div>
+            </div>
+        `;
+            const grid = panel.querySelector(".spotui-onboarding-grid");
+            if (grid) {
+                themeCards.forEach((card) => grid.appendChild(card));
+            }
+            panel.querySelectorAll(".spotui-onboarding-theme").forEach((button) => {
+                button.addEventListener("click", () => {
+                    const themeName = button.dataset.themeName;
+                    if (!themeName) return;
+                    app.onboardingStage = "theme-picked";
+                    applyOnboardingTheme(themeName);
+                });
+            });
+            const viewAllBtn = document.getElementById("spotui-onboarding-view-all");
+            if (viewAllBtn && !app.onboardingShowAllThemes) {
+                viewAllBtn.addEventListener("click", () => {
+                    app.onboardingShowAllThemes = true;
+                    renderOnboardingPanel();
+                });
+            } else if (viewAllBtn) {
+                viewAllBtn.remove();
+            }
+        } else if (app.onboardingStage === "theme-picked") {
+            panel.innerHTML = `
+            <div class="spotui-onboarding-stage">
+                <div class="spotui-onboarding-copy">
+                    <div class="spotui-onboarding-kicker">Onboarding · stage 3</div>
+                    <h2>Theme applied.</h2>
+                    <p>You can change theme any time with <code>theme</code>.</p>
+                </div>
+                <div class="spotui-onboarding-actions centered">
+                    <button id="spotui-onboarding-continue" class="spotui-control-btn">Continue</button>
+                </div>
+            </div>
+        `;
+            document.getElementById("spotui-onboarding-continue")?.addEventListener("click", () => {
+                app.onboardingStage = "done";
+                renderOnboardingPanel();
+            });
+        } else {
+            markLaunched();
+            panel.innerHTML = `
+            <div class="spotui-onboarding-stage">
+                <div class="spotui-onboarding-copy">
+                    <div class="spotui-onboarding-kicker">Onboarding · stage 4</div>
+                    <h2>Ready.</h2>
+                    <p>Enter <code>list</code> or <code>playlist</code> to open menu for playlists.</p>
+                    <br>
+                    <p>Note: You must run one of the commands above to finish onboarding!</p>
+                    <p>After finishing onboarding, feel free to explore all the commands with <code>help</code>.</p>
+                </div>
+            </div>
+        `;
+        }
+    }
+
+    function renderOnboardingFeedError(panel) {
+        panel.innerHTML = `
+        <div class="spotui-onboarding-copy">
+            <div class="spotui-onboarding-kicker">Onboarding · stage 5</div>
+            <h2>Theme feed failed.</h2>
+            <p>This may happen if you have been ratelimited, wait a few seconds and click the retry button below.</p>
+            <p>Or skip theme selection for now, you can pick one later with <code>theme</code>.</p>
+        </div>
+        <div class="spotui-onboarding-actions centered">
+            <button id="spotui-onboarding-retry" class="spotui-control-btn">Retry</button>
+            <button id="spotui-onboarding-skip" class="spotui-control-btn">Skip</button>
+        </div>
+    `;
+        document.getElementById("spotui-onboarding-retry")?.addEventListener("click", () => renderOnboardingPanel());
+        document.getElementById("spotui-onboarding-skip")?.addEventListener("click", () => {
+            app.onboardingStage = "done";
+            renderOnboardingPanel();
+        });
+    }
+
+    // Apply theme during onboarding flow
+    function applyOnboardingTheme(themeName) {
+        const panel = document.getElementById("spotui-onboarding-panel");
+        if (!panel) return;
+        panel.innerHTML = `
+        <div class="spotui-onboarding-stage">
+            <div class="spotui-onboarding-copy">
+                <div class="spotui-onboarding-kicker">Onboarding · stage 3</div>
+                <h2>Applying theme...</h2>
+            </div>
+        </div>
+    `;
+        applyThemeByName(themeName, { skipNonTui: true })
+            .then((theme) => {
+                if (!theme) throw new Error("Theme not found");
+                if (app.onboardingStage !== "theme-picked") return;
+                renderOnboardingStage(panel);
+            })
+            .catch(() => {
+                if (app.onboardingStage !== "theme-picked") return;
+                app.onboardingStage = "themes";
+                renderOnboardingFeedError(panel);
+            });
+    }
+
+    function renderOnboardingPanel() {
+        const panel = document.getElementById("spotui-onboarding-panel");
+        if (!panel) return;
+
+        if (app.onboardingStage !== "themes") {
+            renderOnboardingStage(panel);
+            return;
+        }
+
+        if (window.spotuiThemes && window.spotuiThemes.length) {
+            renderOnboardingStage(panel);
+            return;
+        }
+
+        panel.innerHTML = "<p>Loading first boot...</p>";
+
+        loadThemeChannel("stable")
+            .then(() => renderOnboardingStage(panel))
+            .catch(() => renderOnboardingFeedError(panel));
+    }
+
+    // Launch first-boot onboarding if user has never launched before
+    async function launchFirstBootIfNeeded() {
+        if (!isFirstBoot()) return;
+        openOnboardingPanel();
+        app.onboardingStage = "commands";
+        app.onboardingShowAllThemes = false;
+        renderOnboardingPanel();
+    }
+    // Return set of allowed commands during onboarding stages
+    // Restricts the user to safe commands until onboarding is complete
+    function getAllowedOnboardingCommands() {
+        if (!app.onboardingPanelOpen) return null;
+        if (app.onboardingStage === "done") return new Set(["p", "v", "loop", "list", "playlist"]);
+        return new Set(["p", "v", "loop"]);
     }
 
     const SEARCH_DEBOUNCE_MS = 250;
@@ -1644,8 +2049,7 @@
         }
     }
 
-    function closeSearchPanel(opts = {}) {
-        const wasOpen = app.searchPanelOpen;
+    function closeSearchPanel() {
         app.searchPanelOpen = false;
         app.searchAutocomplete = "";
         const ghost = document.getElementById("spotui-search-ghost");
@@ -1665,7 +2069,6 @@
         }
         const input = document.getElementById("spotui-input");
         if (input) input.focus();
-        if (wasOpen && !opts.silent) emitPaneClose("search");
     }
 
     function openSearchPanel(query = "") {
@@ -1735,6 +2138,7 @@
     <div id="spotui-queue-info-popup" hidden>Play: press <span>Enter</span><br>Reorder: press <span>Tab</span><br>Remove: press <span>r</span></div>
 </div>
 <div id="spotui-help-panel" hidden><fieldset class="spotui-help-fieldset"><legend class="spotui-help-legend">Exit - Esc</legend><div class="spotui-help-content"></div></fieldset></div>
+<div id="spotui-plugins-panel" hidden><h2>Plugins</h2><div class="spotui-plugins-list"></div></div>
 <div id="spotui-about-panel" hidden></div>
 <div id="spotui-search-panel" hidden>
     <div id="spotui-search-bar">
@@ -1794,7 +2198,7 @@
                     tabIndex = -1;
                 }
                 const { slash, head, words, partial } = tabState;
-                const matches = [...new Set(COMMAND_NAMES
+                const matches = [...new Set([...COMMAND_NAMES, ...pluginCommandNames()]
                     .map((name) => name.split(/\s+/))
                     .filter((cmd) => cmd.length > words.length
                         && words.every((word, i) => cmd[i] === word)
@@ -2473,7 +2877,6 @@
     }
 
     function closeQueuePanel() {
-        const wasOpen = app.queuePanelOpen;
         app.queuePanelOpen = false;
         app.queueGrab = -1;
         document.body.classList.remove("spotui-queue-panel");
@@ -2483,7 +2886,6 @@
         if (input) input.focus();
         document.removeEventListener("keydown", handleQueueKeydown, true);
         Spicetify.Player.removeEventListener("songchange", onSongChange);
-        if (wasOpen) emitPaneClose("queue");
     }
 
     function openQueuePanel() {
@@ -2500,788 +2902,372 @@
         Spicetify.Player.addEventListener("songchange", onSongChange);
     }
 
-    // Singleton promise for theme feed
+    const pluginBranch = "aux";
+    let reloadPending = false;
+    const repository = `https://raw.githubusercontent.com/SkenSMasteR/SpoTUI/${pluginBranch}/plugins`;
 
-    // Load theme catalog from remote server
-    function loadThemeFeed(onLoad, onError) {
-        if (window.spotuiThemes && window.spotuiThemes.length) {
-            onLoad();
-            return;
-        }
-        if (!app.themesFeedPromise) {
-            app.themesFeedPromise = new Promise((resolve, reject) => {
-                const script = document.createElement("script");
-                script.src = `${THEME_HOST}themes.js?_=${Math.floor(Date.now() / 1000)}`;
-                script.onload = () => {
-                    try {
-                        if (window.spotuiThemes && window.spotuiThemes.length) {
-                            resolve();
-                        } else {
-                            reject(new Error("Theme feed loaded but empty"));
-                        }
-                    } finally {
-                        script.remove();
-                    }
-                };
-                script.onerror = () => {
-                    try {
-                        reject(new Error("Failed to load themes"));
-                    } finally {
-                        script.remove();
-                    }
-                };
-                document.body.appendChild(script);
-            });
-            app.themesFeedPromise.then(
-                () => { app.themesFeedPromise = null; },
-                () => { app.themesFeedPromise = null; }
-            );
-        }
-        app.themesFeedPromise.then(onLoad, onError);
-    }
-
-    const channelCache = {};
-    const channelInflight = {};
-
-    function loadThemeChannel(channel, force = false) {
-        const key = THEME_CHANNELS[channel] ? channel : "live";
-        if (!force && channelCache[key]) return Promise.resolve(channelCache[key].slice());
-        if (!force && channelInflight[key]) return channelInflight[key];
-        const src = `${THEME_CHANNELS[key]}?_=${Math.floor(Date.now() / 1000)}`;
-        const promise = new Promise((resolve, reject) => {
-            const script = document.createElement("script");
-            script.src = src;
-            script.onload = () => {
-                try {
-                    const themes = (window.spotuiThemes || []).slice();
-                    if (themes.length) {
-                        channelCache[key] = themes;
-                        resolve(themes.slice());
-                    } else {
-                        reject(new Error("Theme feed loaded but empty"));
-                    }
-                } finally {
-                    script.remove();
-                    delete channelInflight[key];
-                }
-            };
-            script.onerror = () => {
-                try {
-                    reject(new Error("Failed to load themes"));
-                } finally {
-                    script.remove();
-                    delete channelInflight[key];
-                }
-            };
-            document.body.appendChild(script);
-        });
-        channelInflight[key] = promise;
-        return promise;
-    }
-
-    function createAddThemeCard(imgUrl, channel) {
-        const stable = channel === "stable";
-        const label = stable ? "Contribute" : "Add yours";
-        const url = stable ? "https://github.com/SkenSMasteR/SpoTUI/blob/aux/Themes/themes.json" : THEME_HOST;
-        const card = document.createElement("div");
-        card.className = "theme-card";
-        card.innerHTML = `
-        <h3>${label}</h3>
-        <img src="${imgUrl}" alt="${label}">
-        <button>${stable ? "Contribute" : "Add"}</button>
-    `;
-        card.querySelector("button").addEventListener("click", () => {
-            window.open(url, "_blank");
-        });
-        return card;
-    }
-
-    function createThemeCard(theme) {
-        const card = document.createElement("div");
-        card.className = "theme-card";
-        const title = document.createElement("h3");
-        title.textContent = theme.name || "";
-        const img = document.createElement("img");
-        img.src = theme.screenshot_url || "";
-        img.alt = `${theme.name || ""} screenshot`;
-        const btn = document.createElement("button");
-        btn.textContent = "Apply";
-        btn.dataset.commands = JSON.stringify(theme.commands || []);
-        card.appendChild(title);
-        card.appendChild(img);
-        card.appendChild(btn);
-        return card;
-    }
-    // Apply community theme by name
-    function applyThemeByName(themeName, opts = {}) {
-        const skipNonTui = Boolean(opts.skipNonTui);
-        const apply = async (themes) => {
-            const theme = (themes || []).find((t) => t.name === themeName);
-            if (!theme) return null;
-            resetAllSettings();
-            if (Array.isArray(theme.commands)) {
-                const commands = theme.commands.filter((cmd) => {
-                    const text = String(cmd || "").trim();
-                    return text && (!skipNonTui || text.startsWith("tui")) && !isRestrictedThemeCommand(text);
-                });
-                const pending = [];
-                commands.forEach((cmd, idx) => {
-                    pending.push(
-                        new Promise((res, rej) => {
-                            setTimeout(() => {
-                                execute(cmd, { bypassOnboarding: skipNonTui, fromTheme: true }).then(res, rej);
-                            }, idx * 120);
-                        })
-                    );
-                });
-                await Promise.all(pending);
-            }
-            return theme;
-        };
-        if (opts.channel) {
-            return loadThemeChannel(opts.channel).then((themes) => apply(themes));
-        }
+    function pluginStore(mode, operation) {
         return new Promise((resolve, reject) => {
-            loadThemeFeed(
-                async () => {
-                    try {
-                        resolve(await apply(window.spotuiThemes || []));
-                    } catch (err) {
-                        reject(err);
-                    }
-                },
-                () => reject(new Error("Failed to load themes"))
-            );
+            const open = indexedDB.open("spotui-plugins", 1);
+            open.onupgradeneeded = () => open.result.createObjectStore("plugins", { keyPath: "id" });
+            open.onerror = () => reject(open.error);
+            open.onsuccess = () => {
+                const db = open.result;
+                const transaction = db.transaction("plugins", mode);
+                const request = operation(transaction.objectStore("plugins"));
+                transaction.oncomplete = () => {
+                    db.close();
+                    resolve(request.result);
+                };
+                transaction.onabort = () => {
+                    db.close();
+                    reject(transaction.error);
+                };
+            };
         });
     }
 
-    // Encode theme name for theme ID generation
-    function encodeThemeName(name) {
+    function runPlugin({ code }) {
+        const script = document.createElement("script");
+        script.textContent = code;
+        document.head.append(script);
+        script.remove();
+    }
+
+    async function restorePlugins() {
         try {
-            return btoa(unescape(encodeURIComponent(String(name || ""))));
-        } catch (e) {
-            return "";
-        }
-    }
-
-    function getThemeSelectionList(themes, showAll = false) {
-        if (showAll) return themes;
-
-        const curated = themes.filter((theme) => {
-            const themeId = String(theme?.id || "");
-            const encodedName = encodeThemeName(theme?.name);
-            return FIRST_BOOT_THEME_IDS.has(themeId) || FIRST_BOOT_THEME_IDS.has(encodedName);
-        });
-
-        if (curated.length) return curated;
-        return themes.slice(0, 3);
-    }
-
-    const PANE_TARGETS = {
-        helpPanelOpen: "help",
-        aboutPanelOpen: "about",
-        themePanelOpen: "theme",
-    };
-
-    // Global Escape key handler - closes active panels
-    function handleGlobalEsc(e) {
-        if (e.key !== "Escape") return;
-        if (app.onboardingPanelOpen) {
-            e.preventDefault();
-            return;
-        }
-        e.preventDefault();
-        closeActivePanel();
-    }
-
-    // Close all open panels
-    function closeActivePanel() {
-        if (app.helpPanelOpen) setPanelState("spotui-help-panel", "spotui-help-panel", "helpPanelOpen", false);
-        if (app.aboutPanelOpen) setPanelState("spotui-about-panel", "spotui-about-panel", "aboutPanelOpen", false);
-        if (app.lyricsPanelOpen) closeLyricsPanel();
-        if (app.playlistPanelOpen) closePlaylistPanel();
-        if (app.add2listPanelOpen) closeAdd2listPanel();
-        if (app.queuePanelOpen) closeQueuePanel();
-        if (app.themePanelOpen) closeThemePanel();
-        if (app.searchPanelOpen) closeSearchPanel();
-        if (app.onboardingPanelOpen) closeOnboardingPanel();
-        if (app.djPanelOpen) {
-            const root = document.getElementById("spotui-dj");
-            app.djPanelOpen = false;
-            app.djPrevPane = null;
-            if (root) {
-                root.classList.remove("spotui-dj-active");
-                root.hidden = true;
+            const plugins = await pluginStore("readonly", store => store.getAll());
+            for (const plugin of plugins) {
+                try {
+                    runPlugin(plugin);
+                } catch (error) {
+                    console.error("SpoTUI plugin failed to start: " + plugin.name, error);
+                }
             }
-            document.body.classList.remove("spotui-dj-panel");
+        } catch (error) {
+            console.error("SpoTUI could not restore plugins", error);
         }
     }
 
-    // Generic panel state manager
-    function setPanelState(panelId, className, openVarName, targetState) {
-        const wasOpen = Boolean(app[openVarName]);
-        const panels = {
-            'helpPanelOpen': () => app.helpPanelOpen = targetState,
-            'aboutPanelOpen': () => app.aboutPanelOpen = targetState,
-            'themePanelOpen': () => app.themePanelOpen = targetState,
-            'onboardingPanelOpen': () => app.onboardingPanelOpen = targetState,
-        };
-        if (panels[openVarName]) panels[openVarName]();
-        document.body.classList.toggle(className, targetState);
-        const panel = document.getElementById(panelId);
-        if (panel) panel.hidden = !targetState;
-        const input = document.getElementById("spotui-input");
-        if (input) {
-            if (targetState) input.blur();
-            else input.focus();
-        }
-        if (targetState) document.addEventListener("keydown", handleGlobalEsc);
-        else document.removeEventListener("keydown", handleGlobalEsc);
-        if (!targetState && wasOpen) emitPaneClose(PANE_TARGETS[openVarName] || "");
-    }
-
-    function handleHelpKeydown(e) {
-        if (!app.helpPanelOpen) return;
-        if (e.ctrlKey || e.altKey || e.metaKey) return;
-        const scroller = document.querySelector("#spotui-help-panel .spotui-help-fieldset");
-        if (!scroller) return;
-        const step = Math.max(40, scroller.clientHeight * 0.5);
-        if (e.key === "ArrowDown") scroller.scrollBy({ top: step });
-        else if (e.key === "ArrowUp") scroller.scrollBy({ top: -step });
-        else if (e.key === "PageDown") scroller.scrollBy({ top: scroller.clientHeight });
-        else if (e.key === "PageUp") scroller.scrollBy({ top: -scroller.clientHeight });
-        else if (e.key === "Home") scroller.scrollTo({ top: 0 });
-        else if (e.key === "End") scroller.scrollTo({ top: scroller.scrollHeight });
-        else return;
-        e.preventDefault();
-    }
-
-    // Open or toggle help panel
-    function openHelpPanel() {
-        if (app.helpPanelOpen) { setPanelState("spotui-help-panel", "spotui-help-panel", "helpPanelOpen", false); return; }
-        closeActivePanel();
-
-        setPanelState("spotui-help-panel", "spotui-help-panel", "helpPanelOpen", true);
-        document.removeEventListener("keydown", handleHelpKeydown, true);
-        document.addEventListener("keydown", handleHelpKeydown, true);
-        const panel = document.getElementById("spotui-help-panel");
-        if (panel) {
-            const content = panel.querySelector('.spotui-help-content');
-            if (content) {
-                content.innerHTML = COMMAND_LIST.map(
-                    item => `<div class="help-item"><span class="command">${item.cmd}</span><span class="description">${item.desc}</span></div>`
-                ).join('');
+    async function loadCatalog() {
+        const response = await fetch(`https://api.github.com/repos/SkenSMasteR/SpoTUI/git/trees/${pluginBranch}?recursive=1`, { cache: "no-store" });
+        if (!response.ok) {
+            if (response.status === 403 || response.status === 429) {
+                const body = await response.json().catch(() => ({}));
+                const remaining = response.headers.get("x-ratelimit-remaining");
+                const retryAfter = response.headers.get("retry-after");
+                if (response.status === 429 || remaining === "0" || /rate limit/i.test(body.message || "")) {
+                    const reset = Number(response.headers.get("x-ratelimit-reset"));
+                    const seconds = Number(retryAfter);
+                    const wait = retryAfter && Number.isFinite(seconds) && seconds > 0
+                        ? seconds : remaining === "0" && reset > 0 ? reset - Date.now() / 1000 : 60;
+                    const minutes = Math.max(1, Math.ceil(wait / 60));
+                    const error = new Error("GitHub has rate limited you. Please wait " + minutes
+                        + (minutes === 1 ? " minute" : " minutes") + " before refreshing.");
+                    error.rateLimited = true;
+                    throw error;
+                }
             }
+            throw new Error("Could not load plugin catalog.");
         }
+        const { tree, truncated } = await response.json();
+        if (truncated) throw new Error("Plugin catalog is incomplete.");
+        const files = new Set(tree.filter(entry => entry.type === "blob").map(entry => entry.path));
+        const entries = [...files].filter(path => /^plugins\/[^/]+\/main\.js$/.test(path));
+        return Promise.allSettled(entries.map(async path => {
+            const folder = path.slice(0, -8);
+            const id = folder.split("/")[1];
+            const base = repository + "/" + encodeURIComponent(id);
+            const manifest = files.has(folder + "/metadata.json") ? "metadata.json" : "manifest.json";
+            const response = await fetch(base + "/" + manifest, { cache: "no-store" });
+            if (!response.ok) throw new Error(id);
+            const metadata = await response.json();
+            return { id, name: metadata.name || id, version: metadata.version || "", description: metadata.description || "",
+                preview: files.has(folder + "/preview.png") ? base + "/preview.png" : "" };
+        }));
     }
 
-    // Open or toggle about panel
-    function openAboutPanel() {
-        if (app.aboutPanelOpen) { setPanelState("spotui-about-panel", "spotui-about-panel", "aboutPanelOpen", false); return; }
+    async function openPluginsPanel() {
+        const wasOpen = app.pluginsPanelOpen;
         closeActivePanel();
-
-        setPanelState("spotui-about-panel", "spotui-about-panel", "aboutPanelOpen", true);
-        const panel = document.getElementById("spotui-about-panel");
-        if (panel) {
-            panel.innerHTML = `
-<div class="help-item"><span class="command">Developer</span><span class="description">SkenS</span></div>
-<div class="help-item"><span class="command">Repository</span><span class="description"><a href="https://github.com/SkenSMasteR/SpoTUI">https://github.com/SkenSMasteR/SpoTUI</a></span></div>
-<div class="help-item"><span class="command">Docs</span><span class="description"><a href="https://spotui.root.sx/">https://spotui.root.sx/</a></span></div>
-<div class="help-item"><span class="command">Contact</span><span class="description"><a href="mailto:receive@gmx.us">receive@gmx.us</a></span></div>
-        `;
-        }
-    }
-
-    function closePlaylistPanel() {
-        const wasOpen = app.playlistPanelOpen;
-        app.playlistPanelOpen = false;
-        app.playlistSortOpen = false;
-        app.playlistFindOpen = false;
-        app.playlistFindQuery = "";
-        document.body.classList.remove("spotui-playlist-panel");
-        const sortMenu = document.getElementById("spotui-playlist-sort");
-        if (sortMenu) sortMenu.hidden = true;
-        const findInput = document.getElementById("spotui-playlist-find");
-        if (findInput) { findInput.hidden = true; findInput.value = ""; }
-        const infoPopup = document.getElementById("spotui-playlist-info-popup");
-        if (infoPopup) infoPopup.hidden = true;
-        const panel = document.getElementById("spotui-playlist-panel");
-        if (panel) panel.hidden = true;
-        const input = document.getElementById("spotui-input");
-        if (input) input.focus();
-        document.removeEventListener("keydown", handlePlaylistPanelKeydown);
-        if (wasOpen) emitPaneClose("playlist");
-    }
-
-    // Open playlist panel and load users playlists
-    async function openPlaylistPanel() {
-        if (app.playlistPanelOpen) { closePlaylistPanel(); return; }
-        closeActivePanel();
-
-        try {
-            app.playlists = (await getPlaylists()).filter((p) => p.name !== "DJ");
-            app.playlistsDefault = app.playlists.slice();
-        } catch (err) {
-            print("Playlist error: " + err.message);
-            return;
-        }
-
-        app.playlistPanelOpen = true;
-        document.body.classList.add("spotui-playlist-panel");
-        const panel = document.getElementById("spotui-playlist-panel");
-        if (panel) panel.hidden = false;
-
-        const input = document.getElementById("spotui-input");
-        if (input) input.blur();
-
-        app.selectedPlaylist = 0;
-        app.selectedSong = 0;
-        app.activePane = 'playlist';
-
-        await renderPlaylistPanel();
-        document.addEventListener("keydown", handlePlaylistPanelKeydown);
-    }
-
-    function closeAdd2listPanel() {
-        const wasOpen = app.add2listPanelOpen;
-        app.add2listPanelOpen = false;
-        app.add2listTrackUri = null;
-        document.body.classList.remove("spotui-add2list-panel");
-        const panel = document.getElementById("spotui-add2list-panel");
-        if (panel) panel.hidden = true;
-        const input = document.getElementById("spotui-input");
-        if (input) input.focus();
-        document.removeEventListener("keydown", handlePlaylistPanelKeydown);
-        if (wasOpen) emitPaneClose("add2list");
-    }
-
-    async function openAdd2listPanel(trackUri = null) {
-        if (app.add2listPanelOpen) { closeAdd2listPanel(); return; }
-        // When triggering add2list from search, the panes switch. And we dont want something like autolyrics to trigger at the same time as the add2list pane.
-        if (app.searchPanelOpen) closeSearchPanel({ silent: true });
-        else closeActivePanel();
-
-        try {
-            app.playlists = (await getPlaylists()).filter((p) => p.name !== "DJ" && !p.isLikedSongs);
-        } catch (err) {
-            print("Playlist error: " + err.message);
-            return;
-        }
-
-        app.add2listPanelOpen = true;
-        app.add2listTrackUri = trackUri;
-        document.body.classList.add("spotui-add2list-panel");
-        const panel = document.getElementById("spotui-add2list-panel");
-        if (panel) panel.hidden = false;
-
-        const input = document.getElementById("spotui-input");
-        if (input) input.blur();
-
-        app.selectedPlaylist = 0;
-        app.activePane = 'playlist';
-
-        renderPlaylistListVirtual();
-        document.addEventListener("keydown", handlePlaylistPanelKeydown);
-    }
-
-    function closeThemePanel() {
-        document.removeEventListener("keydown", handleThemeKeydown, true);
-        clearThemeSelection();
-        setPanelState("spotui-theme-panel", "spotui-theme-panel", "themePanelOpen", false);
-    }
-
-    const THEME_ACTIVE_CLASS = "spotui-theme-active";
-    let themeSel = -1;
-
-    function visibleThemeCards(grid) {
-        return [...grid.querySelectorAll(".theme-card")].filter((c) => c.style.display !== "none");
-    }
-
-    function themeColumnCount(cards) {
-        if (!cards.length) return 1;
-        const top = cards[0].offsetTop;
-        return cards.filter((c) => c.offsetTop === top).length || 1;
-    }
-
-    function clearThemeSelection() {
-        themeSel = -1;
-        document.querySelectorAll("." + THEME_ACTIVE_CLASS).forEach((c) => c.classList.remove(THEME_ACTIVE_CLASS));
-    }
-
-    function selectThemeCard(grid, idx) {
-        const cards = visibleThemeCards(grid);
-        document.querySelectorAll("." + THEME_ACTIVE_CLASS).forEach((c) => c.classList.remove(THEME_ACTIVE_CLASS));
-        if (!cards.length) {
-            themeSel = -1;
-            return;
-        }
-        themeSel = Math.max(0, Math.min(cards.length - 1, idx));
-        const card = cards[themeSel];
-        card.classList.add(THEME_ACTIVE_CLASS);
-        card.scrollIntoView({ block: "nearest" });
-    }
-
-    function handleThemeKeydown(e) {
-        if (!app.themePanelOpen) return;
-        if (e.ctrlKey || e.altKey || e.metaKey) return;
-        const panel = document.getElementById("spotui-theme-panel");
-        const grid = panel && panel.querySelector(".theme-grid");
-        if (!grid) return;
-        const focused = document.activeElement;
-        const searchInput = panel.querySelector("#spotui-theme-search");
-        if (focused === searchInput) {
-            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                e.preventDefault();
-                searchInput.blur();
-                selectThemeCard(grid, themeSel);
-            }
-            return;
-        }
-        if (focused?.matches("button, input, select, textarea") || focused?.isContentEditable) return;
-        if (e.key === "Enter") {
-            if (themeSel < 0) return;
-            const card = visibleThemeCards(grid)[themeSel];
-            const btn = card && card.querySelector("button");
-            if (!btn) return;
-            e.preventDefault();
-            e.stopPropagation();
-            btn.click();
-            return;
-        }
-        let delta = 0;
-        if (e.key === "ArrowRight") delta = 1;
-        else if (e.key === "ArrowLeft") delta = -1;
-        else if (e.key === "ArrowDown") delta = themeColumnCount(visibleThemeCards(grid));
-        else if (e.key === "ArrowUp") delta = -themeColumnCount(visibleThemeCards(grid));
-        else return;
-        e.preventDefault();
-        e.stopPropagation();
-        const cards = visibleThemeCards(grid);
-        if (!cards.length) return;
-        const next = themeSel < 0
-            ? (delta > 0 ? 0 : cards.length + delta)
-            : themeSel + delta;
-        selectThemeCard(grid, next);
-    }
-
-    // Open theme browser panel
-    async function openThemePanel() {
-        if (app.themePanelOpen) { closeThemePanel(); return; }
-        closeActivePanel();
-
-        setPanelState("spotui-theme-panel", "spotui-theme-panel", "themePanelOpen", true);
-        themeSel = -1;
-        document.removeEventListener("keydown", handleThemeKeydown, true);
-        document.addEventListener("keydown", handleThemeKeydown, true);
-        const panel = document.getElementById("spotui-theme-panel");
-        if (!panel) return;
-
-        panel.innerHTML = `
+        if (wasOpen) return;
+        setPanelState("spotui-plugins-panel", "spotui-plugins-panel", "pluginsPanelOpen", true);
+        const content = document.createElement("div");
+        const pane = document.getElementById("spotui-plugins-panel");
+        pane.querySelector(".spotui-plugins-list").replaceChildren(content);
+        content.innerHTML = `
         <div class="spotui-theme-controls">
-            <input id="spotui-theme-search" class="spotui-theme-search" placeholder="Search themes...">
-            <select id="spotui-theme-channel" class="spotui-theme-channel">
-                <option value="stable">Stable</option>
-                <option value="live">Live</option>
-            </select>
-            <button id="spotui-theme-refresh" class="spotui-theme-refresh" title="Refresh" aria-label="Refresh">
-                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-arrow-clockwise" viewBox="0 0 16 16">
+            <div role="tablist" aria-label="Plugin source">
+                <button id="spotui-plugin-browse" role="tab" aria-controls="spotui-plugin-results">Browse</button>
+                <button id="spotui-plugin-installed" role="tab" aria-controls="spotui-plugin-results">Installed</button>
+            </div>
+            <input type="search" class="spotui-theme-search" aria-label="Search plugins" placeholder="Search plugins">
+            <button type="button" class="spotui-plugin-code spotui-theme-refresh" aria-expanded="false" aria-controls="spotui-plugin-editor" aria-label="Development code" title="Development code">
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-file-earmark-code" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M14 4.5V14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V2a2 2 0 0 1 2-2h5.5zm-3 0A1.5 1.5 0 0 1 9.5 3V1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V4.5z"/>
+                    <path d="M8.646 6.646a.5.5 0 0 1 .708 0l2 2a.5.5 0 0 1 0 .708l-2 2a.5.5 0 0 1-.708-.708L10.293 9 8.646 7.354a.5.5 0 0 1 0-.708m-1.292 0a.5.5 0 0 0-.708 0l-2 2a.5.5 0 0 0 0 .708l2 2a.5.5 0 0 0 .708-.708L5.707 9l1.647-1.646a.5.5 0 0 0 0-.708"/>
+                </svg>
+            </button>
+            <button type="button" class="spotui-plugin-refresh spotui-theme-refresh" title="Refresh plugins" aria-label="Refresh plugins">
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
                     <path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/>
                     <path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/>
                 </svg>
             </button>
         </div>
-        <div class="theme-grid"></div>
-    `;
+        <form id="spotui-plugin-editor" hidden>
+            <textarea id="spotui-plugin-source" aria-label="Plugin JavaScript" class="spotui-theme-search" rows="12" spellcheck="false"></textarea>
+            <div class="spotui-theme-controls">
+                <button type="submit" class="spotui-theme-refresh">Apply</button>
+                <button type="button" class="spotui-theme-refresh">Cancel</button>
+            </div>
+            <p role="status"></p>
+        </form>
+        <div id="spotui-plugin-results" role="tabpanel"><p role="status"></p><div></div></div>`;
+        const tabs = [...content.querySelectorAll('[role="tab"]')];
+        const search = content.querySelector("input");
+        const panel = content.querySelector('[role="tabpanel"]');
+        const status = panel.firstElementChild;
+        const list = panel.lastElementChild;
+        let active = 0;
+        let catalog = [];
+        let installed = new Map();
+        let storageMessage = "Loading installed plugins...";
+        let catalogMessage = "Loading catalog...";
+        const pending = new Set();
+        const codeButton = content.querySelector(".spotui-plugin-code");
+        const editor = content.querySelector("form");
+        const source = editor.querySelector("textarea");
+        const apply = editor.querySelector('[type="submit"]');
+        const cancel = editor.querySelector('[type="button"]');
+        const editorStatus = editor.querySelector('[role="status"]');
+        const developmentId = "local:development";
+        const footer = document.createElement("footer");
+        footer.className = "spotui-plugin-footer";
+        footer.innerHTML = '<button type="button" class="spotui-plugin-reload" hidden>Reload Spotify</button>';
+        pane.append(footer);
+        const reloadButton = footer.querySelector("button");
+        reloadButton.hidden = !reloadPending;
+        reloadButton.onclick = () => location.reload();
 
-        const grid = panel.querySelector(".theme-grid");
-        const searchInput = panel.querySelector("#spotui-theme-search");
-        const channelSelect = panel.querySelector("#spotui-theme-channel");
-        const refreshBtn = panel.querySelector("#spotui-theme-refresh");
-
-        const applyFilter = () => {
-            clearThemeSelection();
-            const term = searchInput.value.toLowerCase();
-            grid.querySelectorAll(".theme-card").forEach((card) => {
-                const title = card.querySelector("h3")?.textContent.toLowerCase();
-                if (title) card.style.display = title.includes(term) ? "" : "none";
-            });
-        };
-
-        searchInput.addEventListener("input", applyFilter);
-
-        grid.addEventListener("click", (e) => {
-            if (e.target.tagName === "BUTTON" && e.target.dataset.commands) {
-                resetAllSettings();
-                const commands = JSON.parse(e.target.dataset.commands);
-                commands.forEach((cmd) => { if (!isRestrictedThemeCommand(cmd)) execute(cmd, { fromTheme: true }); });
-                closeThemePanel();
+        codeButton.onclick = () => {
+            editor.hidden = !editor.hidden;
+            panel.hidden = !editor.hidden;
+            codeButton.setAttribute("aria-expanded", String(!editor.hidden));
+            if (!editor.hidden) {
+                if (!source.value) source.value = installed.get(developmentId)?.code || "";
+                source.focus();
             }
-        });
-
-        const load = (channel, force = false) => {
-            clearThemeSelection();
-            grid.innerHTML = `<div class="spotui-theme-loading"><div class="spotui-lyrics-loader active"></div></div>`;
-            loadThemeChannel(channel, force).then(
-                (themes) => {
-                    grid.innerHTML = "";
-                    grid.appendChild(createAddThemeCard(ADD_THEME_IMG_OK, channel));
-                    themes.forEach((theme) => grid.appendChild(createThemeCard(theme)));
-                    applyFilter();
-                },
-                () => {
-                    grid.innerHTML = "";
-                    grid.appendChild(createAddThemeCard(ADD_THEME_IMG_ERR, channel));
-                    const msg = document.createElement("p");
-                    msg.textContent = "Error loading themes. The server may be down or you are rate-limited. Please wait and try again.";
-                    grid.appendChild(msg);
+        };
+        cancel.onclick = () => {
+            editor.hidden = true;
+            panel.hidden = false;
+            codeButton.setAttribute("aria-expanded", "false");
+            codeButton.focus();
+        };
+        editor.onsubmit = async event => {
+            event.preventDefault();
+            apply.disabled = true;
+            cancel.disabled = true;
+            codeButton.disabled = true;
+            editorStatus.textContent = "Saving...";
+            try {
+                if (source.value.trim()) {
+                    await pluginStore("readwrite", store => store.put({
+                        id: developmentId,
+                        name: "Development plugin",
+                        description: "Local JavaScript added with Code.",
+                        code: source.value
+                    }));
+                } else {
+                    await pluginStore("readwrite", store => store.delete(developmentId));
                 }
-            );
+                editorStatus.textContent = "Saved. Reloading Spotify...";
+                setTimeout(() => location.reload(), 100);
+            } catch {
+                editorStatus.textContent = "Could not save the development plugin.";
+                apply.disabled = false;
+                cancel.disabled = false;
+                codeButton.disabled = false;
+            }
         };
 
-        channelSelect.value = "stable";
-        channelSelect.addEventListener("change", () => load(channelSelect.value));
-        refreshBtn.addEventListener("click", () => {
-            if (refreshBtn.disabled) return;
-            refreshBtn.disabled = true;
-            refreshBtn.classList.add("spinning");
-            load(channelSelect.value, true);
-            setTimeout(() => { refreshBtn.disabled = false; }, 3000);
-        });
-        refreshBtn.querySelector("svg").addEventListener("animationend", () => refreshBtn.classList.remove("spinning"));
-        load("stable");
-    }
-
-    // Mark that the user has launched SpoTUI at least once
-    function markLaunched() {
-        storageSet(LAUNCHED_KEY, "1");
-    }
-
-    // Check if this is the users first time using SpoTUI
-    function isFirstBoot() {
-        return storageGet(LAUNCHED_KEY) !== "1";
-    }
-
-    function closeOnboardingPanel() {
-        const wasFirstBoot = app.onboardingPanelOpen && app.onboardingStage === "done";
-        app.onboardingPanelOpen = false;
-        app.onboardingStage = "commands";
-        app.onboardingShowAllThemes = false;
-        document.body.classList.remove("spotui-onboarding-panel");
-        const panel = document.getElementById("spotui-onboarding-panel");
-        if (panel) panel.hidden = true;
-        const input = document.getElementById("spotui-input");
-        if (input) input.focus();
-        document.removeEventListener("keydown", handleGlobalEsc);
-        if (wasFirstBoot) initUpdateBanner();
-    }
-    function openOnboardingPanel() {
-        if (app.onboardingPanelOpen) return;
-        closeActivePanel();
-        app.onboardingPanelOpen = true;
-        document.body.classList.add("spotui-onboarding-panel");
-        const panel = document.getElementById("spotui-onboarding-panel");
-        if (panel) panel.hidden = false;
-        const input = document.getElementById("spotui-input");
-        if (input) input.focus();
-        document.addEventListener("keydown", handleGlobalEsc);
-    }
-
-    // Create theme card for onboarding selection
-    function onboardingThemeCard(theme) {
-        const button = document.createElement("button");
-        button.className = "spotui-onboarding-theme";
-        button.dataset.themeName = theme.name || "";
-        const img = document.createElement("img");
-        img.src = theme.screenshot_url || "";
-        img.alt = `${theme.name || ""} screenshot`;
-        const label = document.createElement("span");
-        label.textContent = theme.name || "";
-        button.appendChild(img);
-        button.appendChild(label);
-        return button;
-    }
-
-    // Render current onboarding stage content
-    function renderOnboardingStage(panel) {
-        if (app.onboardingStage === "commands") {
-            panel.innerHTML = `
-            <div class="spotui-onboarding-stage">
-                <div class="spotui-onboarding-copy">
-                    <div class="spotui-onboarding-kicker">Onboarding · stage 1</div>
-                    <h2>Learn commands.</h2>
-                    <p>These are some of the most common commands you can use, try them out!</p>
-                </div>
-                <div class="spotui-onboarding-primer">
-                    <div class="help-item"><span class="command">p</span><span class="description">Play / pause</span></div>
-                    <div class="help-item"><span class="command">v 50</span><span class="description">Set volume to 50%</span></div>
-                    <div class="help-item"><span class="command">loop</span><span class="description">Loop current playlist</span></div>
-                </div>
-                <div class="spotui-onboarding-callout">
-                    <div class="arrow">↙</div>
-                    <div>Enter <code>p</code> to play and pause.</div>
-                </div>
-                <div class="spotui-onboarding-actions centered">
-                    <button id="spotui-onboarding-next" class="spotui-control-btn">Next</button>
-                </div>
-            </div>
-        `;
-            document.getElementById("spotui-onboarding-next")?.addEventListener("click", () => {
-                app.onboardingStage = "themes";
-                renderOnboardingPanel();
+        function render() {
+            const query = search.value.trim().toLowerCase();
+            const plugins = active ? [...installed.values()].filter(plugin => plugin.id !== developmentId) : catalog;
+            tabs.forEach((tab, index) => {
+                tab.setAttribute("aria-selected", String(index === active));
+                tab.tabIndex = index === active ? 0 : -1;
             });
-        } else if (app.onboardingStage === "themes") {
-            const themes = getThemeSelectionList(window.spotuiThemes || [], app.onboardingShowAllThemes);
-            const themeCards = themes.map(onboardingThemeCard);
-            panel.innerHTML = `
-            <div class="spotui-onboarding-stage">
-                <div class="spotui-onboarding-copy">
-                    <div class="spotui-onboarding-kicker">Onboarding · stage 2</div>
-                    <h2>Pick theme.</h2>
-                    <p>These are some of the most popular themes. Choose the one that fits your style!</p>
-                    <p>You dont like the top 3? Click "View all" to see more themes.</p>
-                    <p>Don't worry, you can change theme any time with <code>theme</code>.</p>
-                </div>
-                <div class="theme-grid spotui-onboarding-grid"></div>
-                <div class="spotui-onboarding-actions centered">
-                    <button id="spotui-onboarding-view-all" class="spotui-control-btn">View all</button>
-                </div>
-            </div>
-        `;
-            const grid = panel.querySelector(".spotui-onboarding-grid");
-            if (grid) {
-                themeCards.forEach((card) => grid.appendChild(card));
+            panel.setAttribute("aria-labelledby", tabs[active].id);
+            const focusedId = document.activeElement?.closest(".spotui-plugin")?.dataset.pluginId;
+            list.replaceChildren();
+            status.textContent = active ? storageMessage : catalogMessage || storageMessage;
+            for (const plugin of plugins) {
+                if (`${plugin.id} ${plugin.name} ${plugin.description}`.toLowerCase().includes(query)) {
+                    addRow(plugin);
+                }
             }
-            panel.querySelectorAll(".spotui-onboarding-theme").forEach((button) => {
-                button.addEventListener("click", () => {
-                    const themeName = button.dataset.themeName;
-                    if (!themeName) return;
-                    app.onboardingStage = "theme-picked";
-                    applyOnboardingTheme(themeName);
-                });
-            });
-            const viewAllBtn = document.getElementById("spotui-onboarding-view-all");
-            if (viewAllBtn && !app.onboardingShowAllThemes) {
-                viewAllBtn.addEventListener("click", () => {
-                    app.onboardingShowAllThemes = true;
-                    renderOnboardingPanel();
-                });
-            } else if (viewAllBtn) {
-                viewAllBtn.remove();
+            if (focusedId && app.pluginsPanelOpen && content.isConnected) {
+                const row = [...list.children].find(item => item.dataset.pluginId === focusedId);
+                (row || tabs[active]).focus();
             }
-        } else if (app.onboardingStage === "theme-picked") {
-            panel.innerHTML = `
-            <div class="spotui-onboarding-stage">
-                <div class="spotui-onboarding-copy">
-                    <div class="spotui-onboarding-kicker">Onboarding · stage 3</div>
-                    <h2>Theme applied.</h2>
-                    <p>You can change theme any time with <code>theme</code>.</p>
-                </div>
-                <div class="spotui-onboarding-actions centered">
-                    <button id="spotui-onboarding-continue" class="spotui-control-btn">Continue</button>
-                </div>
-            </div>
-        `;
-            document.getElementById("spotui-onboarding-continue")?.addEventListener("click", () => {
-                app.onboardingStage = "done";
-                renderOnboardingPanel();
-            });
-        } else {
-            markLaunched();
-            panel.innerHTML = `
-            <div class="spotui-onboarding-stage">
-                <div class="spotui-onboarding-copy">
-                    <div class="spotui-onboarding-kicker">Onboarding · stage 4</div>
-                    <h2>Ready.</h2>
-                    <p>Enter <code>list</code> or <code>playlist</code> to open menu for playlists.</p>
-                    <br>
-                    <p>Note: You must run one of the commands above to finish onboarding!</p>
-                    <p>After finishing onboarding, feel free to explore all the commands with <code>help</code>.</p>
-                </div>
-            </div>
-        `;
+            if (!list.childElementCount && !status.textContent) {
+                status.textContent = query ? "No matching plugins." : active ? "No plugins installed." : "No plugins available.";
+            }
         }
-    }
 
-    function renderOnboardingFeedError(panel) {
-        panel.innerHTML = `
-        <div class="spotui-onboarding-copy">
-            <div class="spotui-onboarding-kicker">Onboarding · stage 5</div>
-            <h2>Theme feed failed.</h2>
-            <p>This may happen if you have been ratelimited, wait a few seconds and click the retry button below.</p>
-            <p>Or skip theme selection for now, you can pick one later with <code>theme</code>.</p>
-        </div>
-        <div class="spotui-onboarding-actions centered">
-            <button id="spotui-onboarding-retry" class="spotui-control-btn">Retry</button>
-            <button id="spotui-onboarding-skip" class="spotui-control-btn">Skip</button>
-        </div>
-    `;
-        document.getElementById("spotui-onboarding-retry")?.addEventListener("click", () => renderOnboardingPanel());
-        document.getElementById("spotui-onboarding-skip")?.addEventListener("click", () => {
-            app.onboardingStage = "done";
-            renderOnboardingPanel();
+        function addRow(plugin) {
+            const latest = catalog.find(item => item.id === plugin.id) || plugin;
+            const { id, name, version, description, preview } = latest;
+            const row = document.createElement("div");
+            row.className = "spotui-plugin";
+            row.dataset.pluginId = id;
+            row.tabIndex = -1;
+            if (preview) {
+                const image = document.createElement("img");
+                image.src = preview;
+                image.alt = "";
+                image.onerror = () => image.remove();
+                row.append(image);
+            }
+            const info = document.createElement("div");
+            const title = document.createElement("strong");
+            title.textContent = name;
+            info.append(title);
+            if (description) {
+                const detail = document.createElement("p");
+                detail.textContent = description;
+                info.append(detail);
+            }
+            const saved = installed.has(id);
+            const buttons = document.createElement("div");
+            buttons.className = "spotui-plugin-actions";
+            const updatePlugin = async () => {
+                pending.add(id);
+                for (const button of buttons.querySelectorAll("button")) button.disabled = true;
+                try {
+                    const response = await fetch(repository + "/" + encodeURIComponent(id) + "/main.js", { cache: "no-store" });
+                    if (!response.ok) throw new Error(response.status === 404 ? "Plugin script was not found." : "Plugin download failed with HTTP " + response.status + ".");
+                    const code = await response.text();
+                    if (!code.trim()) throw new Error("Plugin script is empty.");
+                    await pluginStore("readwrite", store => store.put({ id, name, version, description, preview, code }));
+                    reloadPending = true;
+                    reloadButton.hidden = false;
+                } catch (error) {
+                    pending.delete(id);
+                    render();
+                    status.textContent = error.message || "Could not update " + name + ".";
+                }
+            };
+            if (active) {
+                const remove = document.createElement("button");
+                remove.textContent = "Remove";
+                remove.disabled = Boolean(storageMessage) || pending.has(id);
+                remove.onclick = async () => {
+                    try {
+                        await pluginStore("readwrite", store => store.delete(id));
+                        reloadPending = true;
+                        reloadButton.hidden = false;
+                        installed.delete(id);
+                        render();
+                    } catch (error) {
+                        status.textContent = error.message || "Could not remove " + name + ".";
+                    }
+                };
+                buttons.append(remove);
+                if (version && installed.get(id)?.version !== version) {
+                    const update = document.createElement("button");
+                    update.textContent = "Update";
+                    update.disabled = Boolean(storageMessage) || pending.has(id);
+                    update.onclick = updatePlugin;
+                    buttons.append(update);
+                }
+            } else {
+                const button = document.createElement("button");
+                button.textContent = saved ? "Installed" : "Install";
+                button.disabled = Boolean(storageMessage) || pending.has(id) || saved;
+                button.onclick = updatePlugin;
+                buttons.append(button);
+            }
+            row.append(info, buttons);
+            list.append(row);
+        }
+
+        tabs.forEach((tab, index) => {
+            tab.onclick = () => {
+                active = index;
+                render();
+            };
         });
-    }
+        content.onkeydown = event => {
+            if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+            const { key, target } = event;
+            if (editor.contains(target)) return;
+            const row = target.closest(".spotui-plugin");
+            if (key === "ArrowDown" || key === "ArrowUp") {
+                const next = key === "ArrowDown"
+                    ? (row ? row.nextElementSibling || row : list.firstElementChild)
+                    : (row ? row.previousElementSibling || search : tabs[active]);
+                next?.focus();
+            } else if (target === search) {
+                return;
+            } else if (key === "ArrowLeft" || key === "ArrowRight") {
+                const tab = tabs[1 - active];
+                tab.click();
+                tab.focus();
+            } else if (key === "/" || key === "f") {
+                search.focus();
+            } else if (key === "Home" || key === "End") {
+                if (row) {
+                    (key === "Home" ? list.firstElementChild : list.lastElementChild)?.focus();
+                } else {
+                    const tab = tabs[key === "Home" ? 0 : 1];
+                    tab.click();
+                    tab.focus();
+                }
+            } else if (key === "Enter" && row) {
+                if (!event.repeat) row.querySelector("button").click();
+            } else {
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+        };
+        search.oninput = render;
+        render();
+        tabs[active].focus();
 
-    // Apply theme during onboarding flow
-    function applyOnboardingTheme(themeName) {
-        const panel = document.getElementById("spotui-onboarding-panel");
-        if (!panel) return;
-        panel.innerHTML = `
-        <div class="spotui-onboarding-stage">
-            <div class="spotui-onboarding-copy">
-                <div class="spotui-onboarding-kicker">Onboarding · stage 3</div>
-                <h2>Applying theme...</h2>
-            </div>
-        </div>
-    `;
-        applyThemeByName(themeName, { skipNonTui: true })
-            .then((theme) => {
-                if (!theme) throw new Error("Theme not found");
-                if (app.onboardingStage !== "theme-picked") return;
-                renderOnboardingStage(panel);
-            })
-            .catch(() => {
-                if (app.onboardingStage !== "theme-picked") return;
-                app.onboardingStage = "themes";
-                renderOnboardingFeedError(panel);
-            });
-    }
-
-    function renderOnboardingPanel() {
-        const panel = document.getElementById("spotui-onboarding-panel");
-        if (!panel) return;
-
-        if (app.onboardingStage !== "themes") {
-            renderOnboardingStage(panel);
-            return;
+        const refresh = content.querySelector(".spotui-plugin-refresh");
+        async function reloadCatalog() {
+            if (refresh.disabled) return;
+            refresh.disabled = true;
+            const cooldown = new Promise(resolve => setTimeout(resolve, 3000));
+            refresh.classList.add("spinning");
+            catalogMessage = "Loading catalog...";
+            render();
+            try {
+                const entries = await loadCatalog();
+                catalog = entries.filter(entry => entry.status === "fulfilled").map(entry => entry.value);
+                catalogMessage = catalog.length === entries.length ? "" : "Some plugin metadata could not be loaded.";
+            } catch (error) {
+                catalogMessage = error.rateLimited ? error.message : "Could not load the plugin catalog.";
+            } finally {
+                render();
+                await cooldown;
+                refresh.disabled = false;
+                refresh.classList.remove("spinning");
+            }
         }
+        refresh.onclick = reloadCatalog;
 
-        if (window.spotuiThemes && window.spotuiThemes.length) {
-            renderOnboardingStage(panel);
-            return;
-        }
-
-        panel.innerHTML = "<p>Loading first boot...</p>";
-
-        loadThemeChannel("stable")
-            .then(() => renderOnboardingStage(panel))
-            .catch(() => renderOnboardingFeedError(panel));
-    }
-
-    // Launch first-boot onboarding if user has never launched before
-    async function launchFirstBootIfNeeded() {
-        if (!isFirstBoot()) return;
-        openOnboardingPanel();
-        app.onboardingStage = "commands";
-        app.onboardingShowAllThemes = false;
-        renderOnboardingPanel();
-    }
-    // Return set of allowed commands during onboarding stages
-    // Restricts the user to safe commands until onboarding is complete
-    function getAllowedOnboardingCommands() {
-        if (!app.onboardingPanelOpen) return null;
-        if (app.onboardingStage === "done") return new Set(["p", "v", "loop", "list", "playlist"]);
-        return new Set(["p", "v", "loop"]);
+        await Promise.all([
+            pluginStore("readonly", store => store.getAll()).then(records => {
+                installed = new Map(records.map(plugin => [plugin.id, plugin]));
+                storageMessage = "";
+            }, () => { storageMessage = "Could not open plugin storage."; }).then(render),
+            reloadCatalog()
+        ]);
     }
 
     const STANDBY_HTML_URL = "https://raw.githubusercontent.com/SkenSMasteR/spotui-standby/refs/heads/main/index.html";
@@ -3614,10 +3600,6 @@
                 }
                 return;
             }
-            if (argsLower[0] === "actions") {
-                handleActionsCommand(cleanedCmd);
-                return;
-            }
             if (argsLower.includes("-ly") && argsLower.includes("-cp")) {
                 handleColorArgs(args, {
                     "-active": LYRICS_COLOR_ACTIVE,
@@ -3796,18 +3778,17 @@
                 const launchedValue = storageGet(LAUNCHED_KEY);
                 const bannerValue = storageGet(UPDATE_BANNER_KEY);
                 const keybindsValue = storageGet(KEYBIND_STORAGE_KEY);
-                const actionsValue = storageGet(ACTIONS_STORAGE_KEY);
                 storageClear();
                 if (!fullRestore) {
                     if (launchedValue !== null) storageSet(LAUNCHED_KEY, launchedValue);
                     if (bannerValue !== null) storageSet(UPDATE_BANNER_KEY, bannerValue);
                     if (keybindsValue !== null) storageSet(KEYBIND_STORAGE_KEY, keybindsValue);
-                    if (actionsValue !== null) storageSet(ACTIONS_STORAGE_KEY, actionsValue);
                 }
                 showRestartPopup("Wait 5 seconds and relaunch Spotify", true);
                 setTimeout(() => location.reload(), 100);
                 return;
             }
+            if (args[0]) await dispatchPluginCommand(args[0].toLowerCase(), args.slice(1));
             return;
         }
 
@@ -3843,6 +3824,7 @@
             openQueuePanel();
             return;
         }
+        if (command === "plugins") { await openPluginsPanel(); return; }
         if (command === "theme") { openThemePanel(); return; }
         if (command === "discord") {
             storageRemove(UPDATE_BANNER_KEY);
@@ -3916,6 +3898,7 @@
             jamSay("Usage: jam create | jam join <pin> | jam leave");
             return;
         }
+        await dispatchPluginCommand(command, args);
     }
     function handleRepeatCommand(kind, arg) {
         try {
@@ -3933,222 +3916,444 @@
         } catch (err) {}
     }
 
-    const PANE_CLOSE_EVENT = "pane_close";
-    const RESERVED_NAMES = new Set(["create", "list", "enable", "disable", "delete"]);
-    const CLAUSE_RE = /^(?:actions:)?spotui@([a-z_]+)(?:>(!?)([a-z0-9_-]+))?$/i;
+    const commands = new Map();
 
-    let runningActions = false;
-
-    function parseQuotedTokens(text) {
-        const tokens = [];
-        const re = /"([^"]*)"|(\S+)/g;
-        let m;
-        while ((m = re.exec(String(text || "")))) {
-            tokens.push(m[1] !== undefined ? m[1] : m[2]);
-        }
-        return tokens;
+    function emitPluginEvent(name, detail) {
+        document.dispatchEvent(new CustomEvent("spotui:" + name, { detail }));
     }
 
-    function getActions() {
+    async function dispatchPluginCommand(command, args) {
+        const detail = { command, args, echo: jamSay };
+        emitPluginEvent("command", detail);
+        const entry = commands.get(command);
+        if (entry) await entry.handler(detail);
+    }
+
+    function registerCommand(name, handler, description = "") {
+        const command = name.trim().toLowerCase().replace(/^\//, "");
+        if (!/^[a-z0-9][a-z0-9_-]*$/.test(command) || typeof handler !== "function") {
+            throw new TypeError("Expected a command name and a handler");
+        }
+        if (commands.has(command)) throw new Error("Plugin command already registered: " + command);
+        const entry = { handler, description: String(description) };
+        commands.set(command, entry);
+        return () => {
+            if (commands.get(command) === entry) commands.delete(command);
+        };
+    }
+
+    function pluginCommandNames() {
+        return commands.keys();
+    }
+
+    function pluginCommandHelp() {
+        return [...commands].map(([cmd, entry]) => ({ cmd, desc: entry.description }));
+    }
+
+    function initPluginApi(openLyrics) {
+        window.SpoTUI = {
+            registerCommand,
+            on(name, handler) {
+                const listener = event => handler(event.detail);
+                document.addEventListener("spotui:" + name, listener);
+                return () => document.removeEventListener("spotui:" + name, listener);
+            },
+            echo: jamSay,
+            runCommand: command => execute(command),
+            openLyrics,
+            getAccentColor: getSpotuiAccentColor,
+            closePane: closeActivePanel
+        };
+    }
+
+    let panelCloseObserver;
+
+    function initPanelCloseEvents() {
+        if (!document.body || panelCloseObserver) return;
+        let openPanels = new Set([...document.body.classList].filter(name => /^spotui-.+-panel$/.test(name)));
+        panelCloseObserver = new MutationObserver(() => {
+            const current = new Set([...document.body.classList].filter(name => /^spotui-.+-panel$/.test(name)));
+            for (const name of openPanels) {
+                if (!current.has(name)) emitPluginEvent("paneclose", name);
+            }
+            openPanels = current;
+        });
+        panelCloseObserver.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    }
+
+    // Global Escape key handler - closes active panels
+    function handleGlobalEsc(e) {
+        if (e.key !== "Escape") return;
+        if (app.onboardingPanelOpen) {
+            e.preventDefault();
+            return;
+        }
+        e.preventDefault();
+        closeActivePanel();
+    }
+
+    // Close all open panels
+    function closeActivePanel() {
+        if (app.helpPanelOpen) setPanelState("spotui-help-panel", "spotui-help-panel", "helpPanelOpen", false);
+        if (app.aboutPanelOpen) setPanelState("spotui-about-panel", "spotui-about-panel", "aboutPanelOpen", false);
+        if (app.pluginsPanelOpen) setPanelState("spotui-plugins-panel", "spotui-plugins-panel", "pluginsPanelOpen", false);
+        if (app.lyricsPanelOpen) closeLyricsPanel();
+        if (app.playlistPanelOpen) closePlaylistPanel();
+        if (app.add2listPanelOpen) closeAdd2listPanel();
+        if (app.queuePanelOpen) closeQueuePanel();
+        if (app.themePanelOpen) closeThemePanel();
+        if (app.searchPanelOpen) closeSearchPanel();
+        if (app.onboardingPanelOpen) closeOnboardingPanel();
+        if (app.djPanelOpen) {
+            const root = document.getElementById("spotui-dj");
+            app.djPanelOpen = false;
+            app.djPrevPane = null;
+            if (root) {
+                root.classList.remove("spotui-dj-active");
+                root.hidden = true;
+            }
+            document.body.classList.remove("spotui-dj-panel");
+        }
+    }
+
+    // Generic panel state manager
+    function setPanelState(panelId, className, openVarName, targetState) {
+        const panels = {
+            'helpPanelOpen': () => app.helpPanelOpen = targetState,
+            'aboutPanelOpen': () => app.aboutPanelOpen = targetState,
+            'pluginsPanelOpen': () => app.pluginsPanelOpen = targetState,
+            'themePanelOpen': () => app.themePanelOpen = targetState,
+            'onboardingPanelOpen': () => app.onboardingPanelOpen = targetState,
+        };
+        if (panels[openVarName]) panels[openVarName]();
+        document.body.classList.toggle(className, targetState);
+        const panel = document.getElementById(panelId);
+        if (panel) panel.hidden = !targetState;
+        const input = document.getElementById("spotui-input");
+        if (input) {
+            if (targetState) input.blur();
+            else input.focus();
+        }
+        if (targetState) document.addEventListener("keydown", handleGlobalEsc);
+        else document.removeEventListener("keydown", handleGlobalEsc);
+    }
+
+    function handleHelpKeydown(e) {
+        if (!app.helpPanelOpen) return;
+        if (e.ctrlKey || e.altKey || e.metaKey) return;
+        const scroller = document.querySelector("#spotui-help-panel .spotui-help-fieldset");
+        if (!scroller) return;
+        const step = Math.max(40, scroller.clientHeight * 0.5);
+        if (e.key === "ArrowDown") scroller.scrollBy({ top: step });
+        else if (e.key === "ArrowUp") scroller.scrollBy({ top: -step });
+        else if (e.key === "PageDown") scroller.scrollBy({ top: scroller.clientHeight });
+        else if (e.key === "PageUp") scroller.scrollBy({ top: -scroller.clientHeight });
+        else if (e.key === "Home") scroller.scrollTo({ top: 0 });
+        else if (e.key === "End") scroller.scrollTo({ top: scroller.scrollHeight });
+        else return;
+        e.preventDefault();
+    }
+
+    // Open or toggle help panel
+    function openHelpPanel() {
+        if (app.helpPanelOpen) { setPanelState("spotui-help-panel", "spotui-help-panel", "helpPanelOpen", false); return; }
+        closeActivePanel();
+
+        setPanelState("spotui-help-panel", "spotui-help-panel", "helpPanelOpen", true);
+        document.removeEventListener("keydown", handleHelpKeydown, true);
+        document.addEventListener("keydown", handleHelpKeydown, true);
+        const panel = document.getElementById("spotui-help-panel");
+        if (panel) {
+            const content = panel.querySelector('.spotui-help-content');
+            if (content) {
+                content.innerHTML = COMMAND_LIST.map(
+                    item => `<div class="help-item"><span class="command">${item.cmd}</span><span class="description">${item.desc}</span></div>`
+                ).join('');
+                for (const item of pluginCommandHelp()) {
+                    const row = document.createElement("div");
+                    row.className = "help-item";
+                    const command = document.createElement("span");
+                    command.className = "command";
+                    command.textContent = item.cmd;
+                    const description = document.createElement("span");
+                    description.className = "description";
+                    description.textContent = item.desc;
+                    row.append(command, description);
+                    content.append(row);
+                }
+            }
+        }
+    }
+
+    // Open or toggle about panel
+    function openAboutPanel() {
+        if (app.aboutPanelOpen) { setPanelState("spotui-about-panel", "spotui-about-panel", "aboutPanelOpen", false); return; }
+        closeActivePanel();
+
+        setPanelState("spotui-about-panel", "spotui-about-panel", "aboutPanelOpen", true);
+        const panel = document.getElementById("spotui-about-panel");
+        if (panel) {
+            panel.innerHTML = `
+<div class="help-item"><span class="command">Developer</span><span class="description">SkenS</span></div>
+<div class="help-item"><span class="command">Repository</span><span class="description"><a href="https://github.com/SkenSMasteR/SpoTUI">https://github.com/SkenSMasteR/SpoTUI</a></span></div>
+<div class="help-item"><span class="command">Docs</span><span class="description"><a href="https://spotui.root.sx/">https://spotui.root.sx/</a></span></div>
+<div class="help-item"><span class="command">Contact</span><span class="description"><a href="mailto:receive@gmx.us">receive@gmx.us</a></span></div>
+        `;
+        }
+    }
+
+    function closePlaylistPanel() {
+        app.playlistPanelOpen = false;
+        app.playlistSortOpen = false;
+        app.playlistFindOpen = false;
+        app.playlistFindQuery = "";
+        document.body.classList.remove("spotui-playlist-panel");
+        const sortMenu = document.getElementById("spotui-playlist-sort");
+        if (sortMenu) sortMenu.hidden = true;
+        const findInput = document.getElementById("spotui-playlist-find");
+        if (findInput) { findInput.hidden = true; findInput.value = ""; }
+        const infoPopup = document.getElementById("spotui-playlist-info-popup");
+        if (infoPopup) infoPopup.hidden = true;
+        const panel = document.getElementById("spotui-playlist-panel");
+        if (panel) panel.hidden = true;
+        const input = document.getElementById("spotui-input");
+        if (input) input.focus();
+        document.removeEventListener("keydown", handlePlaylistPanelKeydown);
+    }
+
+    // Open playlist panel and load users playlists
+    async function openPlaylistPanel() {
+        if (app.playlistPanelOpen) { closePlaylistPanel(); return; }
+        closeActivePanel();
+
         try {
-            const raw = storageGet(ACTIONS_STORAGE_KEY);
-            if (!raw) return {};
-            const parsed = JSON.parse(raw);
-            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-            const clean = {};
-            Object.keys(parsed).forEach((key) => {
-                const item = parsed[key];
-                if (!item || typeof item !== "object") return;
-                clean[key] = {
-                    enabled: item.enabled !== false,
-                    listener: typeof item.listener === "string" ? item.listener : "",
-                    command: typeof item.command === "string" ? item.command : "",
-                };
+            app.playlists = (await getPlaylists()).filter((p) => p.name !== "DJ");
+            app.playlistsDefault = app.playlists.slice();
+        } catch (err) {
+            print("Playlist error: " + err.message);
+            return;
+        }
+
+        app.playlistPanelOpen = true;
+        document.body.classList.add("spotui-playlist-panel");
+        const panel = document.getElementById("spotui-playlist-panel");
+        if (panel) panel.hidden = false;
+
+        const input = document.getElementById("spotui-input");
+        if (input) input.blur();
+
+        app.selectedPlaylist = 0;
+        app.selectedSong = 0;
+        app.activePane = 'playlist';
+
+        await renderPlaylistPanel();
+        document.addEventListener("keydown", handlePlaylistPanelKeydown);
+    }
+
+    function closeAdd2listPanel() {
+        app.add2listPanelOpen = false;
+        app.add2listTrackUri = null;
+        document.body.classList.remove("spotui-add2list-panel");
+        const panel = document.getElementById("spotui-add2list-panel");
+        if (panel) panel.hidden = true;
+        const input = document.getElementById("spotui-input");
+        if (input) input.focus();
+        document.removeEventListener("keydown", handlePlaylistPanelKeydown);
+    }
+
+    async function openAdd2listPanel(trackUri = null) {
+        if (app.add2listPanelOpen) { closeAdd2listPanel(); return; }
+        if (app.searchPanelOpen) closeSearchPanel();
+        else closeActivePanel();
+
+        try {
+            app.playlists = (await getPlaylists()).filter((p) => p.name !== "DJ" && !p.isLikedSongs);
+        } catch (err) {
+            print("Playlist error: " + err.message);
+            return;
+        }
+
+        app.add2listPanelOpen = true;
+        app.add2listTrackUri = trackUri;
+        document.body.classList.add("spotui-add2list-panel");
+        const panel = document.getElementById("spotui-add2list-panel");
+        if (panel) panel.hidden = false;
+
+        const input = document.getElementById("spotui-input");
+        if (input) input.blur();
+
+        app.selectedPlaylist = 0;
+        app.activePane = 'playlist';
+
+        renderPlaylistListVirtual();
+        document.addEventListener("keydown", handlePlaylistPanelKeydown);
+    }
+
+    function closeThemePanel() {
+        document.removeEventListener("keydown", handleThemeKeydown, true);
+        clearThemeSelection();
+        setPanelState("spotui-theme-panel", "spotui-theme-panel", "themePanelOpen", false);
+    }
+
+    const THEME_ACTIVE_CLASS = "spotui-theme-active";
+    let themeSel = -1;
+
+    function visibleThemeCards(grid) {
+        return [...grid.querySelectorAll(".theme-card")].filter((c) => c.style.display !== "none");
+    }
+
+    function themeColumnCount(cards) {
+        if (!cards.length) return 1;
+        const top = cards[0].offsetTop;
+        return cards.filter((c) => c.offsetTop === top).length || 1;
+    }
+
+    function clearThemeSelection() {
+        themeSel = -1;
+        document.querySelectorAll("." + THEME_ACTIVE_CLASS).forEach((c) => c.classList.remove(THEME_ACTIVE_CLASS));
+    }
+
+    function selectThemeCard(grid, idx) {
+        const cards = visibleThemeCards(grid);
+        document.querySelectorAll("." + THEME_ACTIVE_CLASS).forEach((c) => c.classList.remove(THEME_ACTIVE_CLASS));
+        if (!cards.length) {
+            themeSel = -1;
+            return;
+        }
+        themeSel = Math.max(0, Math.min(cards.length - 1, idx));
+        const card = cards[themeSel];
+        card.classList.add(THEME_ACTIVE_CLASS);
+        card.scrollIntoView({ block: "nearest" });
+    }
+
+    function handleThemeKeydown(e) {
+        if (!app.themePanelOpen) return;
+        if (e.ctrlKey || e.altKey || e.metaKey) return;
+        const panel = document.getElementById("spotui-theme-panel");
+        const grid = panel && panel.querySelector(".theme-grid");
+        if (!grid) return;
+        const focused = document.activeElement;
+        const searchInput = panel.querySelector("#spotui-theme-search");
+        if (focused === searchInput) {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                searchInput.blur();
+                selectThemeCard(grid, themeSel);
+            }
+            return;
+        }
+        if (focused?.matches("button, input, select, textarea") || focused?.isContentEditable) return;
+        if (e.key === "Enter") {
+            if (themeSel < 0) return;
+            const card = visibleThemeCards(grid)[themeSel];
+            const btn = card && card.querySelector("button");
+            if (!btn) return;
+            e.preventDefault();
+            e.stopPropagation();
+            btn.click();
+            return;
+        }
+        let delta = 0;
+        if (e.key === "ArrowRight") delta = 1;
+        else if (e.key === "ArrowLeft") delta = -1;
+        else if (e.key === "ArrowDown") delta = themeColumnCount(visibleThemeCards(grid));
+        else if (e.key === "ArrowUp") delta = -themeColumnCount(visibleThemeCards(grid));
+        else return;
+        e.preventDefault();
+        e.stopPropagation();
+        const cards = visibleThemeCards(grid);
+        if (!cards.length) return;
+        const next = themeSel < 0
+            ? (delta > 0 ? 0 : cards.length + delta)
+            : themeSel + delta;
+        selectThemeCard(grid, next);
+    }
+
+    // Open theme browser panel
+    async function openThemePanel() {
+        if (app.themePanelOpen) { closeThemePanel(); return; }
+        closeActivePanel();
+
+        setPanelState("spotui-theme-panel", "spotui-theme-panel", "themePanelOpen", true);
+        themeSel = -1;
+        document.removeEventListener("keydown", handleThemeKeydown, true);
+        document.addEventListener("keydown", handleThemeKeydown, true);
+        const panel = document.getElementById("spotui-theme-panel");
+        if (!panel) return;
+
+        panel.innerHTML = `
+        <div class="spotui-theme-controls">
+            <input id="spotui-theme-search" class="spotui-theme-search" placeholder="Search themes...">
+            <select id="spotui-theme-channel" class="spotui-theme-channel">
+                <option value="stable">Stable</option>
+                <option value="live">Live</option>
+            </select>
+            <button id="spotui-theme-refresh" class="spotui-theme-refresh" title="Refresh" aria-label="Refresh">
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-arrow-clockwise" viewBox="0 0 16 16">
+                    <path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/>
+                    <path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/>
+                </svg>
+            </button>
+        </div>
+        <div class="theme-grid"></div>
+    `;
+
+        const grid = panel.querySelector(".theme-grid");
+        const searchInput = panel.querySelector("#spotui-theme-search");
+        const channelSelect = panel.querySelector("#spotui-theme-channel");
+        const refreshBtn = panel.querySelector("#spotui-theme-refresh");
+
+        const applyFilter = () => {
+            clearThemeSelection();
+            const term = searchInput.value.toLowerCase();
+            grid.querySelectorAll(".theme-card").forEach((card) => {
+                const title = card.querySelector("h3")?.textContent.toLowerCase();
+                if (title) card.style.display = title.includes(term) ? "" : "none";
             });
-            return clean;
-        } catch (e) {
-            return {};
-        }
-    }
+        };
 
-    function saveActions(map) {
-        storageSet(ACTIONS_STORAGE_KEY, JSON.stringify(map));
-    }
+        searchInput.addEventListener("input", applyFilter);
 
-    function validName(name) {
-        return typeof name === "string" && /^[A-Za-z0-9_-]+$/.test(name) && !RESERVED_NAMES.has(name.toLowerCase());
-    }
+        grid.addEventListener("click", (e) => {
+            if (e.target.tagName === "BUTTON" && e.target.dataset.commands) {
+                resetAllSettings();
+                const commands = JSON.parse(e.target.dataset.commands);
+                commands.forEach((cmd) => { if (!isRestrictedThemeCommand(cmd)) execute(cmd, { fromTheme: true }); });
+                closeThemePanel();
+            }
+        });
 
-    function parseListener(listener) {
-        const raw = String(listener || "").trim();
-        if (!raw.toLowerCase().startsWith("actions:")) return null;
-        const parts = raw.split("|").map((p) => p.trim()).filter(Boolean);
-        if (!parts.length) return null;
-        const clauses = [];
-        for (let i = 0; i < parts.length; i++) {
-            const m = parts[i].match(CLAUSE_RE);
-            if (!m) return null;
-            const event = m[1].toLowerCase();
-            const exclude = m[2] === "!";
-            const target = (m[3] || "").toLowerCase();
-            if (event !== PANE_CLOSE_EVENT) return null;
-            if (target === "onboarding") return null;
-            clauses.push({ event, exclude, target });
-        }
-        return clauses;
-    }
+        const load = (channel, force = false) => {
+            clearThemeSelection();
+            grid.innerHTML = `<div class="spotui-theme-loading"><div class="spotui-lyrics-loader active"></div></div>`;
+            loadThemeChannel(channel, force).then(
+                (themes) => {
+                    grid.innerHTML = "";
+                    grid.appendChild(createAddThemeCard(ADD_THEME_IMG_OK, channel));
+                    themes.forEach((theme) => grid.appendChild(createThemeCard(theme)));
+                    applyFilter();
+                },
+                () => {
+                    grid.innerHTML = "";
+                    grid.appendChild(createAddThemeCard(ADD_THEME_IMG_ERR, channel));
+                    const msg = document.createElement("p");
+                    msg.textContent = "Error loading themes. The server may be down or you are rate-limited. Please wait and try again.";
+                    grid.appendChild(msg);
+                }
+            );
+        };
 
-    function listenerMatches(listener, event, target) {
-        const clauses = parseListener(listener);
-        if (!clauses) return false;
-        const matching = clauses.filter((c) => c.event === event);
-        if (!matching.length) return false;
-        const closed = String(target || "").toLowerCase();
-        const includes = [];
-        const excludes = [];
-        let anyPane = false;
-        for (let i = 0; i < matching.length; i++) {
-            const clause = matching[i];
-            if (!clause.target) {
-                anyPane = true;
-                continue;
-            }
-            if (clause.exclude) excludes.push(clause.target);
-            else includes.push(clause.target);
-        }
-        if (excludes.indexOf(closed) !== -1) return false;
-        if (anyPane) return true;
-        if (includes.length) return includes.indexOf(closed) !== -1;
-        return true;
-    }
-
-    function paneTarget(target) {
-        return String(target || "").toLowerCase();
-    }
-
-    function emitPaneClose(target) {
-        const closed = paneTarget(target);
-        if (!closed || closed === "onboarding") return;
-        queueMicrotask(() => runPaneClose(closed));
-    }
-
-    async function runPaneClose(target) {
-        if (runningActions) return;
-        runningActions = true;
-        try {
-            const actions = getActions();
-            const names = Object.keys(actions);
-            for (let i = 0; i < names.length; i++) {
-                const action = actions[names[i]];
-                if (!action.enabled || !action.listener || !action.command) continue;
-                if (!listenerMatches(action.listener, PANE_CLOSE_EVENT, target)) continue;
-                await execute(action.command);
-            }
-        } finally {
-            runningActions = false;
-        }
-    }
-
-    function handleActionsCommand(cleanedCmd) {
-        const rest = parseQuotedTokens(cleanedCmd).slice(2);
-        if (!rest.length) {
-            jamSay('Usage: tui actions create <name> | tui actions "<name>" "<listener>" "<command>" | tui actions list | tui actions enable <name> | tui actions disable <name> | tui actions delete <name>');
-            return;
-        }
-        const sub = rest[0].toLowerCase();
-        if (sub === "create") {
-            const name = rest[1];
-            if (!validName(name)) {
-                jamSay("Invalid action name");
-                return;
-            }
-            const actions = getActions();
-            if (actions[name]) {
-                jamSay("Action already exists: " + name);
-                return;
-            }
-            actions[name] = { enabled: true, listener: "", command: "" };
-            saveActions(actions);
-            jamSay("Created action: " + name);
-            return;
-        }
-        if (sub === "list") {
-            const actions = getActions();
-            const names = Object.keys(actions);
-            if (!names.length) {
-                jamSay("No actions");
-                return;
-            }
-            jamSay(names.map((n) => {
-                const a = actions[n];
-                const state = a.enabled ? "on" : "off";
-                const listener = a.listener || "-";
-                const command = a.command || "-";
-                return n + " [" + state + "] " + listener + " -> " + command;
-            }).join("\n"));
-            return;
-        }
-        if (sub === "delete") {
-            const name = rest[1];
-            if (!name) {
-                jamSay("Usage: tui actions delete <name>");
-                return;
-            }
-            const actions = getActions();
-            if (!actions[name]) {
-                jamSay("Unknown action: " + name);
-                return;
-            }
-            delete actions[name];
-            saveActions(actions);
-            jamSay("Deleted action: " + name);
-            return;
-        }
-        if (sub === "enable" || sub === "disable") {
-            const name = rest[1];
-            if (!name) {
-                jamSay("Usage: tui actions " + sub + " <name>");
-                return;
-            }
-            const actions = getActions();
-            if (!actions[name]) {
-                jamSay("Unknown action: " + name);
-                return;
-            }
-            actions[name].enabled = sub === "enable";
-            saveActions(actions);
-            jamSay((sub === "enable" ? "Enabled" : "Disabled") + " action: " + name);
-            return;
-        }
-        if (rest.length >= 3) {
-            const name = rest[0];
-            const listener = rest[1];
-            const command = rest.slice(2).join(" ");
-            if (!validName(name)) {
-                jamSay("Invalid action name");
-                return;
-            }
-            const parsed = parseListener(listener);
-            if (!parsed) {
-                jamSay("Unknown listener");
-                return;
-            }
-            if (!String(command || "").trim()) {
-                jamSay("Missing command");
-                return;
-            }
-            const actions = getActions();
-            const prev = actions[name] || { enabled: true};
-            actions[name] = {
-                enabled: prev.enabled !== false,
-                listener,
-                command,
-            };
-            saveActions(actions);
-            jamSay("Updated action: " + name);
-            return;
-        }
-        jamSay('Usage: tui actions create <name> | tui actions "<name>" "<listener>" "<command>" | tui actions list | tui actions enable <name> | tui actions disable <name> | tui actions delete <name>');
+        channelSelect.value = "stable";
+        channelSelect.addEventListener("change", () => load(channelSelect.value));
+        refreshBtn.addEventListener("click", () => {
+            if (refreshBtn.disabled) return;
+            refreshBtn.disabled = true;
+            refreshBtn.classList.add("spinning");
+            load(channelSelect.value, true);
+            setTimeout(() => { refreshBtn.disabled = false; }, 3000);
+        });
+        refreshBtn.querySelector("svg").addEventListener("animationend", () => refreshBtn.classList.remove("spinning"));
+        load("stable");
     }
 
     // Check if Spotifys lyrics panel is visible in DOM
@@ -4749,6 +4954,7 @@
 
     // Open lyrics panel and start syncing with playback
     function openLyricsPanel() {
+        if (app.lyricsPanelOpen) return;
         closeActivePanel();
         app.lyricsPanelOpen = true;
         storeLyricsOpen(true);
@@ -4800,7 +5006,6 @@
             document.body.classList.remove("spotui-lyrics-panel");
         }
         if (app.lyricsSyncInterval) { clearInterval(app.lyricsSyncInterval); app.lyricsSyncInterval = null; }
-        emitPaneClose("lyrics");
     }
 
     // Attach event listener for track changes to reload lyrics
@@ -5270,6 +5475,7 @@
         lyrics: openLyricsPanel,
         help: openHelpPanel,
         about: openAboutPanel,
+        plugins: openPluginsPanel,
         playlist: openPlaylistPanel,
         theme: openThemePanel,
     };
@@ -5285,6 +5491,7 @@
     function currentPane() {
         if (app.lyricsPanelOpen) return "lyrics";
         if (app.helpPanelOpen) return "help";
+        if (app.pluginsPanelOpen) return "plugins";
         if (app.aboutPanelOpen) return "about";
         if (app.playlistPanelOpen) return "playlist";
         if (app.themePanelOpen) return "theme";
@@ -5667,6 +5874,7 @@ body.spotui-help-panel #spotui-logo,
 body.spotui-theme-panel #spotui-logo,
 body.spotui-search-panel #spotui-logo,
 body.spotui-about-panel #spotui-logo,
+body.spotui-plugins-panel #spotui-logo,
 body.spotui-onboarding-panel #spotui-logo {
     top: 12px;
     transform: translate(-50%, 0) scale(0.6);
@@ -5864,6 +6072,7 @@ body.spotui-add2list-panel #spotui-output,
 body.spotui-queue-panel #spotui-output,
 body.spotui-help-panel #spotui-output,
 body.spotui-about-panel #spotui-output,
+body.spotui-plugins-panel #spotui-output,
 body.spotui-theme-panel #spotui-output,
 body.spotui-dj-panel #spotui-output,
 body.spotui-lyrics-panel #spotui-output {
@@ -5877,6 +6086,7 @@ body.spotui-cli-mode #spotui-output {
 #spotui-output::-webkit-scrollbar,
 #spotui-help-panel::-webkit-scrollbar,
 #spotui-about-panel::-webkit-scrollbar,
+#spotui-plugins-panel::-webkit-scrollbar,
 #spotui-theme-panel::-webkit-scrollbar,
 #spotui-playlist-list::-webkit-scrollbar,
 #spotui-add2list-list::-webkit-scrollbar,
@@ -6308,7 +6518,7 @@ body.spotui-queue-panel #spotui-queue-panel {
     transition-delay: 0.6s;
 }
 
-#spotui-help-panel, #spotui-about-panel, #spotui-theme-panel {
+#spotui-help-panel, #spotui-about-panel, #spotui-plugins-panel, #spotui-theme-panel {
     display: none;
     flex: 1 1 auto;
     flex-direction: column;
@@ -6321,6 +6531,18 @@ body.spotui-queue-panel #spotui-queue-panel {
     border: 1px solid var(--panel-border-color, rgba(255, 140, 66, 0.3));
     border-radius: 6px;
     background: var(--panel-bg-color, transparent);
+}
+
+#spotui-plugins-panel {
+    overflow: hidden;
+}
+
+#spotui-plugins-panel > .spotui-plugins-list {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    overflow-y: auto;
 }
 
 #spotui-help-panel {
@@ -6342,6 +6564,7 @@ body.spotui-queue-panel #spotui-queue-panel {
 
 body.spotui-help-panel #spotui-help-panel,
 body.spotui-about-panel #spotui-about-panel,
+body.spotui-plugins-panel #spotui-plugins-panel,
 body.spotui-theme-panel #spotui-theme-panel {
     display: flex;
 }
@@ -6407,7 +6630,8 @@ body.spotui-theme-panel #spotui-theme-panel {
     font-weight: 600;
 }
 
-.theme-card button {
+.theme-card button,
+.spotui-plugin button {
     background: var(--panel-text-color, #ff8c42);
     color: #000;
     border: none;
@@ -6417,13 +6641,99 @@ body.spotui-theme-panel #spotui-theme-panel {
     font-weight: 600;
     cursor: pointer;
     border-radius: 4px;
-    margin-top: auto;
-    width: 100%;
     transition: background-color 0.2s ease;
 }
 
-.theme-card button:hover {
+.theme-card button {
+    margin-top: auto;
+    width: 100%;
+}
+
+.theme-card button:hover,
+.spotui-plugin button:enabled:hover {
     background-color: var(--panel-text-hover-color, #e07b39);
+}
+
+.spotui-plugin button {
+    margin-left: auto;
+}
+
+.spotui-plugin-actions {
+    display: flex;
+    gap: 8px;
+    margin-left: auto;
+}
+
+.spotui-plugin button:disabled {
+    background: transparent;
+    color: var(--panel-text-color, #ff8c42);
+    box-shadow: inset 0 0 0 1px var(--panel-border-color, currentColor);
+    cursor: default;
+}
+
+.spotui-plugin button:focus-visible {
+    outline: 2px solid var(--panel-text-color, #ff8c42);
+    outline-offset: 2px;
+}
+
+#spotui-plugins-panel .spotui-plugin:focus-within {
+    outline: 1px solid var(--panel-text-color, #ff8c42);
+    outline-offset: -1px;
+}
+
+#spotui-plugin-editor:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-bottom: 20px;
+}
+
+#spotui-plugin-source {
+    width: 100%;
+    box-sizing: border-box;
+    resize: vertical;
+    min-height: 180px;
+}
+
+#spotui-plugins-panel [role="tablist"] {
+    display: flex;
+}
+
+#spotui-plugins-panel [role="tab"] {
+    background: transparent;
+    color: var(--panel-text-color, #ff8c42);
+    border: 0;
+    border-bottom: 2px solid transparent;
+    padding: 8px 12px;
+    font: inherit;
+    cursor: pointer;
+}
+
+#spotui-plugins-panel [aria-selected="true"] {
+    border-bottom-color: currentColor;
+}
+
+#spotui-plugins-panel .spotui-theme-controls {
+    flex-wrap: wrap;
+}
+
+#spotui-plugins-panel .spotui-plugin-footer {
+    flex: 0 0 auto;
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 12px;
+    background: var(--panel-bg-color, #121212);
+}
+
+#spotui-plugins-panel .spotui-plugin-reload:not([hidden]) {
+    padding: 8px 12px;
+    border: 1px solid var(--panel-border-color, #ff8c42);
+    border-radius: 4px;
+    background: var(--panel-text-color, #ff8c42);
+    color: #000;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
 }
 
 .spotui-theme-controls {
@@ -7390,6 +7700,10 @@ body.spotui-standby .Root__now-playing-bar {
     // Create terminal when Spicetify API is ready
     if (Spicetify?.Platform) createTerminal();
     else setTimeout(createTerminal, 1500);
+
+    initPluginApi(openLyricsPanel);
+    initPanelCloseEvents();
+    restorePlugins();
 
     // Initialize update banner after first boot onboarding is complete
     if (!isFirstBoot()) {
