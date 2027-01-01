@@ -36,7 +36,7 @@ namespace fs = std::filesystem;
 namespace {
 
 const char* THEME_NAME = "SpoTUI";
-const char* APP_VERSION = "v3.1.3";
+const char* APP_VERSION = "v3.1.5";
 const char* RELEASES_API =
     "https://api.github.com/repos/SkenSMasteR/SpoTUI/releases";
 const char* VERSION_PREFIX = "spotui@";
@@ -214,52 +214,6 @@ std::string which(const std::string& name) {
 
 bool command_exists(const std::string& name) {
     return !which(name).empty();
-}
-
-bool install_spicetify() {
-#ifdef _WIN32
-    const char* cmd =
-        "powershell -NoProfile -ExecutionPolicy Bypass -Command "
-        "\"iwr -useb https://raw.githubusercontent.com/spicetify/cli/main/install.ps1 | iex\"";
-    run_cmd(cmd);
-    return command_exists("spicetify");
-#else
-    run_cmd("curl -fsSL https://raw.githubusercontent.com/spicetify/cli/main/install.sh | sh");
-    return command_exists("spicetify");
-#endif
-}
-
-void refresh_path() {
-#ifdef _WIN32
-    std::string machine = get_env("PATH");
-    HKEY key;
-    char buf[32768];
-    DWORD sz = sizeof(buf);
-    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE,
-                      "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment",
-                      0, KEY_READ, &key) == ERROR_SUCCESS) {
-        if (RegQueryValueExA(key, "Path", nullptr, nullptr, (LPBYTE)buf, &sz) == ERROR_SUCCESS)
-            machine = buf;
-        RegCloseKey(key);
-    }
-    std::string user;
-    sz = sizeof(buf);
-    if (RegOpenKeyExA(HKEY_CURRENT_USER, "Environment", 0, KEY_READ, &key) == ERROR_SUCCESS) {
-        if (RegQueryValueExA(key, "Path", nullptr, nullptr, (LPBYTE)buf, &sz) == ERROR_SUCCESS)
-            user = buf;
-        RegCloseKey(key);
-    }
-    std::string combined = machine;
-    if (!user.empty()) combined += ";" + user;
-    _putenv(("PATH=" + combined).c_str());
-#endif
-}
-
-bool ensure_spicetify() {
-    if (command_exists("spicetify")) return true;
-    install_spicetify();
-    refresh_path();
-    return command_exists("spicetify");
 }
 
 std::string read_installed_version() {
@@ -498,7 +452,7 @@ bool copy_extracted(const std::string& extracted, const std::string& dest) {
 }
 
 bool apply_theme() {
-    if (!ensure_spicetify()) return false;
+    if (!command_exists("spicetify")) return false;
     if (run_cmd("spicetify config current_theme " + std::string(THEME_NAME)) != 0)
         return false;
     if (run_cmd("spicetify apply -q") != 0) return false;
@@ -512,6 +466,9 @@ std::vector<Release> fetch_releases() {
 }
 
 std::string install_release(const Release& rel) {
+    if (!command_exists("spicetify"))
+        return "Failed to install: Spicetify is missing. Restart SpoTUI for setup instructions.";
+
     std::error_code ec;
     fs::path tmp_zip = fs::temp_directory_path() / "spotui-download.zip";
     fs::path tmp_dir = fs::temp_directory_path() / "spotui-extract";
@@ -620,6 +577,31 @@ int main() {
 #endif
 
     auto screen = ScreenInteractive::Fullscreen();
+
+    if (!command_exists("spicetify")) {
+        auto setup_view = Renderer([] {
+            return frame(
+                {
+                    vbox({
+                        text("Spicetify is not installed") | color(kRed) | bold | hcenter,
+                        text("SpoTUI needs Spicetify to run. Install it here:") | hcenter,
+                        text(""),
+                        text("https://spicetify.app/docs/getting-started#installation") |
+                            color(kOrangeLight) | hcenter,
+                    }) | center | flex,
+                },
+                "Press Enter or Esc to exit");
+        });
+        auto setup_screen = CatchEvent(setup_view, [&](Event event) {
+            if (event == Event::Return || event == Event::Escape) {
+                screen.ExitLoopClosure()();
+                return true;
+            }
+            return false;
+        });
+        screen.Loop(setup_screen);
+        return EXIT_FAILURE;
+    }
 
     int tab = 0;
     std::vector<std::string> main_entries = {
