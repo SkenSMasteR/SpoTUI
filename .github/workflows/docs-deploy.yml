@@ -1,0 +1,60 @@
+name: Deploy Docs
+
+on:
+  push:
+    branches: [docs]
+    paths:
+      - "docs/docs/**"
+      - ".github/workflows/docs-deploy.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: docs-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/docs'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: Docs
+      url: https://spotui.root.sx/
+    steps:
+      - name: Publish SpoTUI docs
+        env:
+          DOCS_WEBHOOK_SECRET: ${{ secrets.DOCS_WEBHOOK_SECRET }}
+          DOCS_REVISION: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import hmac
+          import json
+          import os
+          import urllib.request
+
+          secret = os.environ["DOCS_WEBHOOK_SECRET"]
+          if not secret:
+              raise SystemExit("Set the DOCS_WEBHOOK_SECRET repository secret.")
+
+          payload = json.dumps({
+              "ref": "refs/heads/docs",
+              "after": os.environ["DOCS_REVISION"],
+          }).encode()
+          signature = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
+          request = urllib.request.Request(
+              "https://spotui.root.sx/webhook",
+              data=payload,
+              headers={
+                  "Content-Type": "application/json",
+                  "X-GitHub-Event": "push",
+                  "X-Hub-Signature-256": f"sha256={signature}",
+              },
+          )
+          with urllib.request.urlopen(request, timeout=105) as response:
+              result = json.load(response)
+          if result.get("status") != "success":
+              raise SystemExit("The server did not confirm the docs deployment.")
+          PY
