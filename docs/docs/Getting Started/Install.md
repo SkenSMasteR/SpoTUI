@@ -4,6 +4,8 @@ Learn how to install and run SpoTUI.
 
 ## Installation
 
+> **Important:** SpoTUI requires Spicetify to run in Spotify. Install Spicetify first using the [official Spicetify installation guide](https://spicetify.app/docs/getting-started#installation).
+
 Choose your operating system below to install the SpoTUI CLI.
 
 ### Windows

@@ -3,6 +3,8 @@
 
 ## Dont want to install the CLI? No problem <3
 
+> **Important:** SpoTUI requires Spicetify to run in Spotify. Install Spicetify first using the [official Spicetify installation guide](https://spicetify.app/docs/getting-started#installation).
+
 All you need to do is choose your operating system below to run the portable version of the SpoTUI CLI.
 
 ### Windows
